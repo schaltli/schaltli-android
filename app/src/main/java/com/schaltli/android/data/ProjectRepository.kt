@@ -206,6 +206,18 @@ class ProjectRepository(private val context: Context) {
         return Result.success(loaded)
     }
 
+    /**
+     * No project any more, as after a fresh install: the device settings'
+     * main page shows (the designer's docs/2026-11-18-device-settings.md).
+     * Only the test interface asks for it, so HIL can start from there.
+     */
+    suspend fun forget() = withContext(Dispatchers.IO) {
+        projectDir.deleteRecursively()
+        bundleFile.delete()
+        loadFromDisk()
+        _installation.value += 1
+    }
+
     /** Absolute [File] for a bundle-relative path from project.json (e.g. "assets/screen-1.png"). */
     fun assetFile(relativePath: String): File = File(projectDir, relativePath)
 

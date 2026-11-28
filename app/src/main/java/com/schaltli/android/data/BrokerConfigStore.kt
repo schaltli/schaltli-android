@@ -26,6 +26,7 @@ class BrokerConfigStore(private val context: Context) {
         val DISPLAY_OFF_SECONDS = intPreferencesKey("display_off_seconds")
         val TEST_ON = androidx.datastore.preferences.core.booleanPreferencesKey("test_interface_on")
         val TEST_PASSWORD = stringPreferencesKey("test_interface_password")
+        val START_SCREEN = stringPreferencesKey("start_screen_id")
     }
 
     /**
@@ -69,6 +70,27 @@ class BrokerConfigStore(private val context: Context) {
 
     suspend fun saveDisplayOffSeconds(seconds: Int) {
         context.settingsDataStore.edit { prefs -> prefs[Keys.DISPLAY_OFF_SECONDS] = seconds.coerceAtLeast(0) }
+    }
+
+    /**
+     * The screen the panel goes to when it goes dark («Start screen» on the
+     * Display page, as on the boards); empty for none. A setting of the
+     * phone: a screen id that the next project does not have is none.
+     */
+    val startScreenId: Flow<String> = context.settingsDataStore.data.map { prefs -> prefs[Keys.START_SCREEN] ?: "" }
+
+    suspend fun saveStartScreenId(id: String) {
+        context.settingsDataStore.edit { prefs -> prefs[Keys.START_SCREEN] = id }
+    }
+
+    /** No broker any more, as after a fresh install (the test interface's /api/forget). */
+    suspend fun forgetBroker() {
+        context.settingsDataStore.edit { prefs ->
+            prefs.remove(Keys.HOST)
+            prefs.remove(Keys.PORT)
+            prefs.remove(Keys.USERNAME)
+            prefs.remove(Keys.PASSWORD)
+        }
     }
 
     suspend fun save(config: BrokerConfig) {

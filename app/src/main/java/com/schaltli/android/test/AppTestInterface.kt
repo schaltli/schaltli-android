@@ -39,6 +39,8 @@ import kotlin.concurrent.thread
  *   POST /api/restart        the app starts afresh, process and all
  *   POST /api/device-settings displayOffSeconds
  *   POST /api/mqtt           host, port, username, password
+ *   POST /api/type           text, clear=1: keys into the focused field
+ *   POST /api/forget         no project and no broker, as freshly installed
  *
  * A picture of its own window, not of the screen: a notification banner or
  * the status bar is not in it, which is why the HIL no longer silences them.
@@ -54,6 +56,9 @@ class AppTestInterface(
     // re-delivered the retained deploy and made the phone call its own
     // install busy (2026-10-14).
     private val beforeRestart: () -> Unit = {},
+    // No project and no broker, as after a fresh install - the test
+    // interface staying on - so HIL can start from the main page.
+    private val forget: () -> Unit = {},
     private val port: Int = PORT,
 ) {
     companion object {
@@ -209,6 +214,14 @@ class AppTestInterface(
                     saveBroker(host, request.params["port"]?.toIntOrNull() ?: 1883, request.params["username"].orEmpty(), request.params["password"].orEmpty())
                     json(client, 200, mapOf("success" to true))
                 }
+                "POST /api/type" -> {
+                    type(request.params["text"].orEmpty(), request.params["clear"] == "1")
+                    json(client, 200, mapOf("success" to true))
+                }
+                "POST /api/forget" -> {
+                    forget()
+                    json(client, 200, mapOf("success" to true))
+                }
                 else -> send(client, 404, "text/plain", "Not here".toByteArray())
             }
         } catch (e: Exception) {
@@ -293,13 +306,19 @@ class AppTestInterface(
 
     // Afresh, process and all: what kept nothing over a restart is the
     // question the local-topics check asks (contract §2.9).
-    private fun restart() {
-        val intent = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
-        beforeRestart()
-        main.postDelayed({
-            activity.startActivity(Intent.makeRestartActivityTask(intent.component))
-            android.os.Process.killProcess(android.os.Process.myPid())
-        }, 500)
+    private fun restart() = com.schaltli.android.restartApp(activity, beforeRestart)
+
+    // Typed into the field that has the focus, as a hardware keyboard would:
+    // the MQTT page's host, say. With clear, what was there goes first.
+    private fun type(text: String, clear: Boolean) {
+        val instrumentation = android.app.Instrumentation()
+        if (clear) {
+            // To the end and back over all of it: Ctrl+A selected nothing in
+            // a Compose field on the P20 (2026-11-28).
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MOVE_END)
+            repeat(80) { instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DEL) }
+        }
+        if (text.isNotEmpty()) instrumentation.sendStringSync(text)
     }
 }
 

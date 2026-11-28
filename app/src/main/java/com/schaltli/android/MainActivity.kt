@@ -63,12 +63,19 @@ import com.schaltli.android.ui.SetupHold
 import com.schaltli.android.ui.objects.parseHexColor
 import com.schaltli.android.mqtt.DeployReceiver
 import com.schaltli.android.mqtt.MqttRepository
-import com.schaltli.android.ui.ImportScreen
 import com.schaltli.android.ui.LocalBundleInstallation
 import com.schaltli.android.ui.objects.CameraStats
 import com.schaltli.android.ui.objects.LocalPanelAsleep
 import com.schaltli.android.ui.ScreenRenderer
-import com.schaltli.android.ui.SettingsScreen
+import com.schaltli.android.ui.DisplayPage
+import com.schaltli.android.ui.MainPage
+import com.schaltli.android.ui.MqttPage
+import com.schaltli.android.ui.SettingsPalette
+import com.schaltli.android.ui.TestPatternPage
+import com.schaltli.android.settings.DeviceStatus
+import com.schaltli.android.settings.SettingsUi
+import com.schaltli.android.mqtt.probeBroker
+import com.schaltli.android.mqtt.readableReason
 import com.schaltli.android.ui.FollowingScreens
 import com.schaltli.android.ui.PopupOverlay
 import com.schaltli.android.data.Screen
@@ -265,7 +272,12 @@ fun SchaltliRoot(app: SchaltliApp) {
     }
 
     var currentScreenId by remember { mutableStateOf<String?>(null) }
-    var showSettings by remember { mutableStateOf(false) }
+    // The device settings' page open over the project (the designer's
+    // docs/2026-11-18-device-settings.md): "main", "mqtt", "display",
+    // "test-pattern", or null for none. With no project the main page shows
+    // whatever this says.
+    var settingsPage by remember { mutableStateOf<String?>(null) }
+    val startScreenId by brokerConfigStore.startScreenId.collectAsStateWithLifecycle(initialValue = "")
     // The popup open over the current screen (the designer's
     // docs/device-contract.md §2.5), by id; the app's own state, never on MQTT.
     var openPopupId by remember { mutableStateOf<String?>(null) }
@@ -418,7 +430,18 @@ fun SchaltliRoot(app: SchaltliApp) {
                         "markerFrames" to markerFrames,
                         // A Camera's requests and pictures, never its URL or password.
                         "camera" to CameraStats.report(),
+                        // The device settings: the page open and its items,
+                        // where they lie - what a board's hil-ui says.
+                        "settings" to SettingsUi.report(),
+                        "startScreenId" to startScreenId,
                     )
+                },
+                forget = {
+                    scope.launch {
+                        brokerConfigStore.forgetBroker()
+                        app.projectRepository.forget()
+                        settingsPage = null
+                    }
                 },
                 saveDisplayOff = { seconds -> scope.launch { brokerConfigStore.saveDisplayOffSeconds(seconds) } },
                 saveBroker = { host, port, username, pw ->
@@ -505,6 +528,20 @@ fun SchaltliRoot(app: SchaltliApp) {
     }
     val connection by mqttRepository.connectionState.collectAsStateWithLifecycle()
 
+    // The panel going dark: the settings close without saving what is not
+    // saved yet (the spec's edge cases), and the project goes to its start
+    // screen where one is chosen (the Display page, as on the boards).
+    val asleep = LocalPanelAsleep.current
+    LaunchedEffect(asleep) {
+        if (!asleep) return@LaunchedEffect
+        settingsPage = null
+        val start = startScreenId
+        if (start.isNotEmpty() && project?.screens?.any { it.id == start } == true) {
+            currentScreenId = start
+            openPopupId = null
+        }
+    }
+
     // A command tapped while the broker is away is dropped, not saved for
     // later (MqttRepository.publish), and a tap that silently does nothing
     // reads as a broken button. One toast at a time: a second tap replaces
@@ -558,61 +595,76 @@ fun SchaltliRoot(app: SchaltliApp) {
         // send the panel back to its first screen, resubscribe or turn it.
         // The screen shown is kept by id, which both variants share.
         val activeProject = if (themeDark) darkProject ?: project else project
-        when {
-            // Settings first, and that order is the whole point: while it sat
-            // below "no project yet", the broker could only be configured from
-            // a phone that already had a project on it - and a project arrives
-            // over MQTT. A fresh install could not reach the one screen that
-            // would let it receive anything (2026-09-23).
-            showSettings -> SettingsScreen(
-                initialConfig = brokerConfig,
-                initialDisplayOffSeconds = displayOffSeconds,
+        // The device settings in the installation's light or dark, as the
+        // boards draw theirs.
+        val palette = if (themeDark) SettingsPalette.dark else SettingsPalette.light
+        val mqttLine = DeviceStatus.mqttLine(brokerConfig.host, brokerConfig.port, connection)
+        // With no project the main page is what there is (decision 5): the
+        // settings are the way in, and a fresh install shows them.
+        val page = settingsPage ?: if (activeProject == null) "main" else null
+        when (page) {
+            "main" -> MainPage(
+                p = palette,
+                hasProject = activeProject != null,
+                deviceName = DeviceIdentity.deviceName(context),
+                version = BuildConfig.VERSION_NAME,
+                mqtt = mqttLine,
                 testInterfaceOn = testPassword != null,
-                onSaveTestInterface = { on, password -> brokerConfigStore.saveTestInterface(on, password) },
-                onSave = { newConfig, newDisplayOff ->
-                    scope.launch {
-                        brokerConfigStore.saveDisplayOffSeconds(newDisplayOff)
-                        brokerConfigStore.save(newConfig)
-                        showSettings = false
-                    }
-                },
-                // Someone who only wanted to look has to be able to leave.
-                // The system's Back key is not that way out: a pinned kiosk
-                // does not offer one.
-                onCancel = { showSettings = false },
-                onChooseHomeApp = { HomeApp.openChooser(context as Activity) },
-                isHomeApp = HomeApp.isDefault(context),
-                // The way to a project file while one is running
-                // (schaltli-android#4): the import screen is only there while
-                // the phone has none.
-                connectionLine = when (connection) {
-                    ConnectionState.CONNECTED -> "Connected to ${brokerConfig.host}:${brokerConfig.port}"
-                    ConnectionState.CONNECTING -> "Connecting to ${brokerConfig.host}:${brokerConfig.port}..."
-                    ConnectionState.DISCONNECTED ->
-                        if (brokerConfig.host.isBlank()) "No broker set" else "Not connected to ${brokerConfig.host}:${brokerConfig.port}"
-                },
-                phoneLine = "This phone: ${DeviceIdentity.deviceName(context)} (${DeviceIdentity.deviceId(context)})",
                 importError = importError,
+                onMqtt = { settingsPage = "mqtt" },
+                onDisplay = { settingsPage = "display" },
+                onTestPattern = { settingsPage = "test-pattern" },
+                // Off is harmless, so it asks nothing (decision 15); on again
+                // only over the cable.
+                onTestInterfaceOff = { scope.launch { brokerConfigStore.saveTestInterface(false, "") } },
                 onBundleSelected = { uri ->
                     scope.launch {
                         app.projectRepository.importBundle(uri)
-                            .onSuccess { importError = null; showSettings = false }
+                            .onSuccess { importError = null; settingsPage = null }
                             .onFailure { importError = it.message ?: "Import failed" }
                     }
                 },
+                onRestart = { restartApp(context as Activity) { mqttRepository.disconnect() } },
+                onClose = { settingsPage = null },
             )
-            activeProject == null -> ImportScreen(
-                errorMessage = importError,
-                onBundleSelected = { uri ->
-                    scope.launch {
-                        app.projectRepository.importBundle(uri)
-                            .onSuccess { importError = null }
-                            .onFailure { importError = it.message ?: "Import failed" }
+            "mqtt" -> MqttPage(
+                p = palette,
+                initial = brokerConfig,
+                status = mqttLine,
+                // Connected first, saved only then: a broker that does not
+                // answer leaves the old one (decision 3). No broker at all is
+                // taken as it is.
+                onSave = { config ->
+                    if (config.host.isBlank()) {
+                        brokerConfigStore.save(config)
+                        settingsPage = "main"
+                        null
+                    } else {
+                        probeBroker(config).fold(
+                            onSuccess = {
+                                brokerConfigStore.save(config)
+                                settingsPage = "main"
+                                null
+                            },
+                            onFailure = { "Could not connect to ${config.host}:${config.port}: ${it.readableReason()}. The old broker is kept." },
+                        )
                     }
                 },
-                onConfigureBroker = { showSettings = true },
+                onBack = { settingsPage = "main" },
             )
-            else -> {
+            "display" -> DisplayPage(
+                p = palette,
+                displayOffSeconds = displayOffSeconds,
+                screens = project?.screens?.map { it.id to it.name },
+                startScreenId = startScreenId,
+                isHomeApp = HomeApp.isDefault(context),
+                onDisplayOff = { seconds -> scope.launch { brokerConfigStore.saveDisplayOffSeconds(seconds) } },
+                onStartScreen = { id -> scope.launch { brokerConfigStore.saveStartScreenId(id) } },
+                onChooseHomeApp = { HomeApp.openChooser(context as Activity) },
+                onBack = { settingsPage = "main" },
+            )
+            "test-pattern" -> TestPatternPage(onBack = { settingsPage = "main" })
+            else -> if (activeProject != null) {
                 val screen = activeProject.screens.find { it.id == currentScreenId } ?: activeProject.screens.first()
                 // After a screen change the navigator scrolls as far as shows
                 // the new entry - once a finger has scrolled it (§2.7).
@@ -648,7 +700,7 @@ fun SchaltliRoot(app: SchaltliApp) {
                 // Where the binding does lead to another screen, the picture
                 // travels under the finger while the gesture is being made,
                 // and the same dispatch happens when it is let go.
-                SetupHold(enabled = true, onEnterSetup = { showSettings = true }) {
+                SetupHold(enabled = true, onEnterSetup = { settingsPage = "main" }) {
                 FollowingScreens(
                     screen = screen,
                     // Only where the swipe leads to the neighbour it pulls in -

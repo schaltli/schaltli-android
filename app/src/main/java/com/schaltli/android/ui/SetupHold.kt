@@ -141,7 +141,8 @@ fun SetupHold(
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 Text(
-                    text = "Setup in $left\nlet go to cancel",
+                    // The boards' words (English on every device, decision 12).
+                    text = "Settings in $left s\nLet go to cancel",
                     color = Color.White,
                     fontSize = 20.sp,
                     textAlign = TextAlign.Center,
