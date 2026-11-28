@@ -72,6 +72,8 @@ import com.schaltli.android.ui.MainPage
 import com.schaltli.android.ui.MqttPage
 import com.schaltli.android.ui.SettingsPalette
 import com.schaltli.android.ui.TestPatternPage
+import com.schaltli.android.ui.PinPage
+import com.schaltli.android.settings.PinPad
 import com.schaltli.android.settings.DeviceStatus
 import com.schaltli.android.settings.SettingsUi
 import com.schaltli.android.mqtt.probeBroker
@@ -572,6 +574,14 @@ fun SchaltliRoot(app: SchaltliApp) {
     // only the remembering is left for it here.
     val asked: (String, String) -> Unit = { readTopic, readValue -> mqttRepository.noteAsked(readTopic, readValue) }
 
+    // Into the settings, by the project's button or the hold: through the
+    // PIN pad where the project has a PIN (decision 8). The pad is kept while
+    // the app runs, so closing it gives no three more tries.
+    val pinPad = remember { PinPad() }
+    fun openSettings() {
+        settingsPage = if (project?.settingsPin.isNullOrEmpty()) "main" else "pin"
+    }
+
     val dispatcher = remember(mqttRepository) {
         ButtonActionDispatcher(
             mqttRepository = mqttRepository,
@@ -586,6 +596,7 @@ fun SchaltliRoot(app: SchaltliApp) {
             onDeviceAction = { },
             onOpenPopup = { popupId -> openPopupId = popupId },
             onClosePopup = { openPopupId = null },
+            onOpenDeviceSettings = { openSettings() },
         )
     }
 
@@ -664,6 +675,13 @@ fun SchaltliRoot(app: SchaltliApp) {
                 onBack = { settingsPage = "main" },
             )
             "test-pattern" -> TestPatternPage(onBack = { settingsPage = "main" })
+            "pin" -> PinPage(
+                p = palette,
+                pad = pinPad,
+                pin = project?.settingsPin.orEmpty(),
+                onAccepted = { settingsPage = "main" },
+                onCancel = { settingsPage = null },
+            )
             else -> if (activeProject != null) {
                 val screen = activeProject.screens.find { it.id == currentScreenId } ?: activeProject.screens.first()
                 // After a screen change the navigator scrolls as far as shows
@@ -700,7 +718,11 @@ fun SchaltliRoot(app: SchaltliApp) {
                 // Where the binding does lead to another screen, the picture
                 // travels under the finger while the gesture is being made,
                 // and the same dispatch happens when it is let go.
-                SetupHold(enabled = true, onEnterSetup = { settingsPage = "main" }) {
+                // The hold only in a project with no button for the settings
+                // (decision 7): one that has one is the way in, and holding
+                // a slider long stays just that.
+                val holdOpens = remember(activeProject) { !ButtonActionDispatcher.opensDeviceSettings(activeProject) }
+                SetupHold(enabled = holdOpens, onEnterSetup = { openSettings() }) {
                 FollowingScreens(
                     screen = screen,
                     // Only where the swipe leads to the neighbour it pulls in -

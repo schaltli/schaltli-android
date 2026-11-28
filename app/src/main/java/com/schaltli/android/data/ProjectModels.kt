@@ -15,6 +15,12 @@ import kotlinx.serialization.json.JsonObject
 data class Project(
     val platform: String = "android",
     val name: String,
+    /**
+     * The PIN the device settings ask for, 4 to 6 digits; null for none (the
+     * designer's docs/2026-11-18-device-settings.md decision 8). Taken with
+     * every install: a project without one takes the PIN away.
+     */
+    val settingsPin: String? = null,
     val screenWidth: Int,
     val screenHeight: Int,
     /**

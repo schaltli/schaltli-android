@@ -41,6 +41,10 @@ class ButtonActionDispatcher(
     // state, kept by whoever shows it.
     private val onOpenPopup: (popupId: String) -> Unit = {},
     private val onClosePopup: () -> Unit = {},
+    // The project's way into the device settings (the designer's
+    // docs/2026-11-18-device-settings.md decision 6); the old id, which
+    // opened setup, opens them too.
+    private val onOpenDeviceSettings: () -> Unit = {},
 ) {
     fun dispatch(action: ButtonAction, project: Project, currentScreenId: String) {
         when (action.type) {
@@ -79,10 +83,22 @@ class ButtonActionDispatcher(
                 onOpenPopup(popup.id)
             }
             "close-popup" -> onClosePopup()
+            OPEN_DEVICE_SETTINGS, LEGACY_SETUP_MODE -> onOpenDeviceSettings()
         }
     }
 
     companion object {
+        const val OPEN_DEVICE_SETTINGS = "open-device-settings"
+        const val LEGACY_SETUP_MODE = "goto-setup-mode"
+
+        /** Whether some button or swipe of the project opens the device settings (decision 7). */
+        fun opensDeviceSettings(project: Project): Boolean {
+            fun opens(action: ButtonAction?) = action?.type == OPEN_DEVICE_SETTINGS || action?.type == LEGACY_SETUP_MODE
+            fun walk(objects: List<com.schaltli.android.data.ScreenObject>): Boolean =
+                objects.any { opens(it.actionOf()) || walk(it.children) }
+            return (project.screens + project.popups).any { screen -> screen.buttonActions.values.any(::opens) || walk(screen.objects) }
+        }
+
         /**
          * The screen this action would arrive at, or null if it is not a
          * navigation at all.

@@ -443,6 +443,54 @@ fun MqttPage(
 }
 
 /**
+ * The PIN pad (decision 8): asked before the settings open over a project
+ * that has a PIN, however they are opened. Three wrong lock it for a minute.
+ * «Cancel» goes back to the project.
+ */
+@Composable
+fun PinPage(
+    p: SettingsPalette,
+    pad: com.schaltli.android.settings.PinPad,
+    pin: String,
+    onAccepted: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val page = "pin"
+    // Redrawn on every key and twice a second, so the lock counts down.
+    var tick by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            delay(500)
+            tick++
+        }
+    }
+    val now = remember(tick) { System.currentTimeMillis() }
+    val line = pad.line(now)
+    SettingsPage(page, p) {
+        Text("PIN", color = p.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(line.text, color = p.of(line.tone), fontSize = 20.sp, modifier = Modifier.tracked(page, "line", line.text, line.tone))
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "OK")
+        for (row in keys.chunked(3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (key in row) {
+                    PageButton(page, p, key, accent = key == "OK" && pad.entered.isNotEmpty()) {
+                        val at = System.currentTimeMillis()
+                        when (key) {
+                            "Del" -> pad.backspace(at)
+                            "OK" -> if (pad.ok(pin, at) == com.schaltli.android.settings.PinPad.Outcome.Accepted) onAccepted()
+                            else -> pad.digit(key.toInt(), at)
+                        }
+                        tick++
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row { PageButton(page, p, "Cancel", onClick = onCancel) }
+    }
+}
+
+/**
  * The Display page: «Display off after» and «Start screen», each saved at the
  * tap as on the boards; the keyboard is Android's own, so no layout here.
  * The home app is the phone's way to start Schaltli by itself.
