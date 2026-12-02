@@ -11,6 +11,7 @@ import io.reactivex.Flowable
 import io.reactivex.disposables.Disposable
 import io.reactivex.plugins.RxJavaPlugins
 import com.schaltli.android.SYSTEM_GENERATION
+import com.schaltli.android.settings.DeviceName
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.BufferOverflow
@@ -216,10 +217,118 @@ class MqttRepository(
      */
     data class Announcement(
         val deviceId: String,
-        val deviceName: String,
+        /** The phone's model («HUAWEI P20 Pro»), in `model` since 2026-12-02. */
+        val model: String,
+        /** The device name (DeviceName.kt): the address of its commands. */
+        val name: String,
         val appVersion: String,
         val ddfHash: String,
+        /** The installed project's name and when it was exported; null without one. */
+        val projectName: String? = null,
+        val projectExportedAt: String? = null,
     )
+
+    // --- The device name and the commands to it (the designer's
+    // docs/2026-12-02-device-name-and-commands.md, contract §4)
+
+    /** A name/set from the designer: its requestId and the name asked for. */
+    var onNameSet: ((requestId: String, name: String) -> Unit)? = null
+
+    /** A command on schaltli/cmnd/device/<name> (toAll false) or .../all. Retained ones never arrive. */
+    var onCommand: ((command: DeviceName.Command, toAll: Boolean) -> Unit)? = null
+
+    /** The other devices' names, from every hello and status. */
+    @Volatile
+    var peers: DeviceName.PeerNames? = null
+        private set
+
+    // The command topic listened to now, and its subscription, left on a rename.
+    private var commandTopic: String? = null
+    private var commandDelivery: Disposable? = null
+
+    fun publishNameResult(requestId: String, ok: Boolean, name: String, error: String) {
+        val base = deviceBase() ?: return
+        val payload = buildString {
+            append("{\"requestId\":\"${escapeJson(requestId)}\",\"ok\":$ok")
+            if (ok) append(",\"name\":\"${escapeJson(name)}\"") else append(",\"error\":\"${escapeJson(error)}\"")
+            append("}")
+        }
+        client?.send("$base/name/result", payload)
+    }
+
+    /** `on`, `off` or `dim <n>`, retained; empty removes it (the old name's). */
+    fun publishDisplayState(name: String, state: String) {
+        client?.send("$TOPIC_PREFIX/state/device/$name/display", state, retain = true)
+    }
+
+    private fun subscribeToNaming(activeClient: Mqtt3RxClient) {
+        val hello = announcement ?: return
+        val base = deviceBase() ?: return
+        if (peers == null) peers = DeviceName.PeerNames(hello.deviceId)
+        if (listening.add("$base/name/set")) {
+            activeClient.subscribePublishesWith().topicFilter("$base/name/set").qos(MqttQos.AT_MOST_ONCE).applySubscribe()
+                .subscribe({ publish ->
+                    if (publish.isRetain) return@subscribe
+                    val payload = String(publish.payloadAsBytes, StandardCharsets.UTF_8)
+                    if (payload.isBlank()) return@subscribe
+                    try {
+                        val json = org.json.JSONObject(payload)
+                        onNameSet?.invoke(json.optString("requestId"), json.optString("name"))
+                    } catch (e: org.json.JSONException) {
+                        publishNameResult("", false, "", "Not a name/set message")
+                    }
+                }, { Log.w("MqttRepository", "name/set subscription ended", it) })
+        }
+        val all = "$TOPIC_PREFIX/cmnd/device/all"
+        if (listening.add(all)) {
+            activeClient.subscribePublishesWith().topicFilter(all).qos(MqttQos.AT_MOST_ONCE).applySubscribe()
+                .subscribe({ publish -> deliverCommand(publish, true) }, { Log.w("MqttRepository", "$all subscription ended", it) })
+        }
+        for (leaf in listOf("hello", "status")) {
+            val filter = "$TOPIC_PREFIX/+/$leaf"
+            if (!listening.add(filter)) continue
+            activeClient.subscribePublishesWith().topicFilter(filter).qos(MqttQos.AT_MOST_ONCE).applySubscribe()
+                .subscribe({ publish ->
+                    val parts = publish.topic.toString().split("/")
+                    if (parts.size != 3) return@subscribe
+                    val payload = String(publish.payloadAsBytes, StandardCharsets.UTF_8)
+                    val table = peers ?: return@subscribe
+                    if (leaf == "status") {
+                        table.status(parts[1], payload == "online")
+                    } else if (payload.isEmpty()) {
+                        table.hello(parts[1], null, cleared = true)
+                    } else {
+                        val name = try { org.json.JSONObject(payload).optString("name") } catch (e: org.json.JSONException) { "" }
+                        table.hello(parts[1], name)
+                    }
+                }, { Log.w("MqttRepository", "$filter subscription ended", it) })
+        }
+        subscribeToCommands(activeClient, hello.name)
+    }
+
+    private fun subscribeToCommands(activeClient: Mqtt3RxClient, name: String) {
+        val topic = "$TOPIC_PREFIX/cmnd/device/$name"
+        if (commandTopic == topic && commandDelivery?.isDisposed == false) return
+        commandDelivery?.dispose()
+        commandTopic?.let { old -> if (old != topic) activeClient.unsubscribeWith().topicFilter(old).applyUnsubscribe().subscribe({}, {}) }
+        commandTopic = topic
+        commandDelivery = activeClient.subscribePublishesWith().topicFilter(topic).qos(MqttQos.AT_MOST_ONCE).applySubscribe()
+            .subscribe({ publish -> deliverCommand(publish, false) }, { Log.w("MqttRepository", "$topic subscription ended", it) })
+    }
+
+    private fun deliverCommand(publish: Mqtt3Publish, toAll: Boolean) {
+        // A retained command must never run (contract §4): the app reads the
+        // flag the boards cannot.
+        if (publish.isRetain) return
+        val payload = String(publish.payloadAsBytes, StandardCharsets.UTF_8)
+        val command = DeviceName.parse(payload)
+        if (command == DeviceName.Command.Empty) return
+        if (command == DeviceName.Command.Unknown) {
+            Log.i("MqttRepository", "unknown command \"$payload\" ignored")
+            return
+        }
+        onCommand?.invoke(command, toAll)
+    }
 
     /**
      * What the designer asks this phone for over the broker (device contract
@@ -269,7 +378,10 @@ class MqttRepository(
      * retained message behind.
      */
     fun setAnnouncement(value: Announcement?) {
+        val oldName = announcement?.name
         announcement = value
+        // A rename: the old name's retained display state goes with it.
+        if (oldName != null && value != null && oldName != value.name) publishDisplayState(oldName, "")
         publishAnnouncement()
         // The id often arrives after the connection: then resubscribeAll()
         // had no deploy topic to listen on, and nothing listened later - the
@@ -279,6 +391,7 @@ class MqttRepository(
         client?.takeIf { it.state.isConnected }?.let {
             subscribeToDeploy(it)
             subscribeToRequests(it)
+            subscribeToNaming(it)
         }
     }
 
@@ -355,7 +468,13 @@ class MqttRepository(
         val payload = buildString {
             append("{")
             append("\"deviceId\":\"${escapeJson(hello.deviceId)}\"")
-            append(",\"name\":\"${escapeJson(hello.deviceName)}\"")
+            append(",\"name\":\"${escapeJson(hello.name)}\"")
+            append(",\"model\":\"${escapeJson(hello.model)}\"")
+            hello.projectName?.let { name ->
+                append(",\"project\":{\"name\":\"${escapeJson(name)}\"")
+                hello.projectExportedAt?.let { append(",\"exportedAt\":\"${escapeJson(it)}\"") }
+                append("}")
+            }
             append(",\"firmwareVersion\":\"${escapeJson(hello.appVersion)}\"")
             append(",\"systemGeneration\":\"$SYSTEM_GENERATION\"")
             // What kind of thing this is, said where the designer can act on
@@ -586,6 +705,9 @@ class MqttRepository(
 
         subscribeToDeploy(activeClient)
         subscribeToRequests(activeClient)
+        commandDelivery?.dispose()
+        commandTopic = null
+        subscribeToNaming(activeClient)
 
         for (topic in subscribedTopics) {
             subscribeToValue(activeClient, topic)

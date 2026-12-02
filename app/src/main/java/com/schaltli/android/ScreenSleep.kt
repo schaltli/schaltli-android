@@ -34,6 +34,30 @@ class ScreenSleep(private val activity: Activity) {
     private var swallowing = false
     private val fallAsleep = Runnable { sleep() }
 
+    /**
+     * The level a `dim` command set (the designer's
+     * docs/2026-12-02-device-name-and-commands.md), 100 until one did: a
+     * wake lights at it. Held while the app runs, not stored.
+     */
+    var level = 100
+        private set
+
+    /** Told whenever the panel goes dark or lights, and when the level changes. */
+    var onStateChanged: ((lit: Boolean, level: Int) -> Unit)? = null
+
+    /** `display-off`: what the timeout does. A touch wakes it as always. */
+    fun sleepNow() = handler.post { sleep() }
+
+    /** `display-on`: as a touch wakes it, the timeout running again. */
+    fun wakeNow() = handler.post { wake() }
+
+    /** `dim n`, 1 to 100: lights at it now if lit, else on the next wake. */
+    fun dim(percent: Int) = handler.post {
+        level = percent.coerceIn(1, 100)
+        if (!asleep.value) setBrightness(litBrightness())
+        onStateChanged?.invoke(!asleep.value, level)
+    }
+
     /** 0 keeps the screen on for good. */
     fun setTimeout(seconds: Int) {
         this.seconds = seconds.coerceAtLeast(0)
@@ -69,15 +93,24 @@ class ScreenSleep(private val activity: Activity) {
     }
 
     private fun sleep() {
+        val was = asleep.value
         asleep.value = true
         setBrightness(DARKEST)
+        if (!was) onStateChanged?.invoke(false, level)
     }
 
     private fun wake() {
+        val was = asleep.value
         asleep.value = false
-        setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        setBrightness(litBrightness())
         restart()
+        if (was) onStateChanged?.invoke(true, level)
     }
+
+    // Full is the system's own brightness, as before; a dim level is the
+    // window's share of the backlight.
+    private fun litBrightness(): Float =
+        if (level >= 100) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else level / 100f
 
     private fun setBrightness(value: Float) {
         val attributes = activity.window.attributes

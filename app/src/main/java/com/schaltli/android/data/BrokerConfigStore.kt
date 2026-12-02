@@ -27,6 +27,7 @@ class BrokerConfigStore(private val context: Context) {
         val TEST_ON = androidx.datastore.preferences.core.booleanPreferencesKey("test_interface_on")
         val TEST_PASSWORD = stringPreferencesKey("test_interface_password")
         val START_SCREEN = stringPreferencesKey("start_screen_id")
+        val DEVICE_NAME = stringPreferencesKey("device_name")
     }
 
     /**
@@ -81,6 +82,23 @@ class BrokerConfigStore(private val context: Context) {
 
     suspend fun saveStartScreenId(id: String) {
         context.settingsDataStore.edit { prefs -> prefs[Keys.START_SCREEN] = id }
+    }
+
+    /**
+     * The phone's own name (the designer's
+     * docs/2026-12-02-device-name-and-commands.md): empty for none, which
+     * means its default (DeviceName.defaultFor). Only a name that passes
+     * DeviceName.check is ever stored.
+     */
+    val deviceName: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        val stored = prefs[Keys.DEVICE_NAME] ?: ""
+        if (com.schaltli.android.settings.DeviceName.check(stored) == com.schaltli.android.settings.DeviceName.Problem.None) stored else ""
+    }
+
+    suspend fun saveDeviceName(name: String) {
+        context.settingsDataStore.edit { prefs ->
+            if (name.isEmpty()) prefs.remove(Keys.DEVICE_NAME) else prefs[Keys.DEVICE_NAME] = name
+        }
     }
 
     /** No broker any more, as after a fresh install (the test interface's /api/forget). */

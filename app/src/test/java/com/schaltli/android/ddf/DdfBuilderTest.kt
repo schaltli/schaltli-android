@@ -158,7 +158,7 @@ class DdfBuilderTest {
         // Local topics (§2.9) are a feature, not a generation: the designer
         // sends a project with them only to a device that lists it.
         val features = manifest.getJSONArray("supportedFeatures")
-        assertEquals(9, features.length())
+        assertEquals(12, features.length())
         assertEquals("local-topics", features.getString(0))
         // And it draws box, line and fixed icon itself (2026-10-13): the
         // Android bundle carries no baked background since.
@@ -182,6 +182,11 @@ class DdfBuilderTest {
         // And styled gauges and bars (§2.15): a baked face, the needle drawn
         // and swung here (the designer's docs/2026-11-23-instrument-styles.md).
         assertEquals("instrument-styles", features.getString(8))
+        // And its own name, the commands to it, and dimming (the designer's
+        // docs/2026-12-02-device-name-and-commands.md).
+        assertEquals("device-name", features.getString(9))
+        assertEquals("device-commands", features.getString(10))
+        assertEquals("dimming", features.getString(11))
     }
 
     @Test

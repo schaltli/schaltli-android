@@ -25,6 +25,10 @@ class SchaltliApp : Application(), ImageLoaderFactory {
     lateinit var projectRepository: ProjectRepository
         private set
 
+    /** The panel's dark and light, for the device commands (MainActivity sets it). */
+    @Volatile
+    var screenSleep: ScreenSleep? = null
+
     override fun onCreate() {
         super.onCreate()
         projectRepository = ProjectRepository(this)

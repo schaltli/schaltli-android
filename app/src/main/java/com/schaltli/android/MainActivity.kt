@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,10 +71,12 @@ import com.schaltli.android.ui.ScreenRenderer
 import com.schaltli.android.ui.DisplayPage
 import com.schaltli.android.ui.MainPage
 import com.schaltli.android.ui.MqttPage
+import com.schaltli.android.ui.NamePage
 import com.schaltli.android.ui.SettingsPalette
 import com.schaltli.android.ui.TestPatternPage
 import com.schaltli.android.ui.PinPage
 import com.schaltli.android.settings.PinPad
+import com.schaltli.android.settings.DeviceName
 import com.schaltli.android.settings.DeviceStatus
 import com.schaltli.android.settings.SettingsUi
 import com.schaltli.android.mqtt.probeBroker
@@ -109,6 +112,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         screenSleep = ScreenSleep(this)
+        (application as SchaltliApp).screenSleep = screenSleep
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
@@ -216,6 +220,24 @@ fun SchaltliRoot(app: SchaltliApp) {
     val brokerConfig by brokerConfigStore.config.collectAsStateWithLifecycle(initialValue = BrokerConfig(host = ""))
     val displayOffSeconds by brokerConfigStore.displayOffSeconds.collectAsStateWithLifecycle(initialValue = ScreenSleep.DEFAULT_SECONDS)
     val mqttRepository = remember { MqttRepository() }
+    // The phone's own name (the designer's docs/2026-12-02-device-name-and-
+    // commands.md): null until the store has answered, then the stored one or
+    // the default.
+    val storedDeviceName by brokerConfigStore.deviceName.collectAsStateWithLifecycle(initialValue = null)
+    val deviceName = storedDeviceName?.let { DeviceName.effective(it, DeviceIdentity.deviceId(context)) }
+    val currentDeviceName by rememberUpdatedState(deviceName)
+    // Whether the name could be saved now: the rules, then the others online.
+    fun checkDeviceName(requested: String): DeviceName.Problem {
+        val rules = DeviceName.check(requested)
+        if (rules != DeviceName.Problem.None) return rules
+        val next = DeviceName.effective(requested, DeviceIdentity.deviceId(context))
+        if (next != currentDeviceName && mqttRepository.peers?.taken(next) == true) return DeviceName.Problem.Taken
+        return DeviceName.Problem.None
+    }
+    suspend fun saveDeviceName(requested: String) {
+        val next = DeviceName.effective(requested, DeviceIdentity.deviceId(context))
+        brokerConfigStore.saveDeviceName(if (next == DeviceName.defaultFor(DeviceIdentity.deviceId(context))) "" else next)
+    }
     val topicValues by mqttRepository.topicValues.collectAsStateWithLifecycle()
     // What a finger asked of a value: a settable level draws it as its marker
     // until the installation answers (the designer's
@@ -387,17 +409,60 @@ fun SchaltliRoot(app: SchaltliApp) {
     }
     // Announced with the address the phone has right now: again on every
     // network change, as well as for a new description.
-    LaunchedEffect(ddfHash, networkChanges) {
+    LaunchedEffect(ddfHash, networkChanges, deviceName, project?.name, project?.exportedAt) {
         val hash = ddfHash ?: return@LaunchedEffect
+        val name = deviceName ?: return@LaunchedEffect
         android.util.Log.i("SchaltliRoot", "announcing $hash (network change $networkChanges)")
         mqttRepository.setAnnouncement(
             MqttRepository.Announcement(
                 deviceId = DeviceIdentity.deviceId(context),
-                deviceName = DeviceIdentity.deviceName(context),
+                model = DeviceIdentity.deviceName(context),
+                name = name,
                 appVersion = BuildConfig.VERSION_NAME,
                 ddfHash = hash,
+                projectName = project?.name,
+                projectExportedAt = project?.exportedAt,
             ),
         )
+        // The display's state under the (new) name, retained.
+        app.screenSleep?.let { sleep ->
+            mqttRepository.publishDisplayState(name, DeviceName.displayState(!sleep.asleep.value, sleep.level, true))
+        }
+    }
+
+    // name/set, the commands, and the display state on every change.
+    DisposableEffect(Unit) {
+        mqttRepository.onNameSet = { requestId, requested ->
+            scope.launch {
+                val problem = checkDeviceName(requested)
+                if (problem != DeviceName.Problem.None) {
+                    mqttRepository.publishNameResult(requestId, false, "", problem.reason)
+                } else {
+                    mqttRepository.publishNameResult(requestId, true, DeviceName.effective(requested, DeviceIdentity.deviceId(context)), "")
+                    saveDeviceName(requested)
+                }
+            }
+        }
+        mqttRepository.onCommand = { command, toAll ->
+            val sleep = app.screenSleep
+            when (command) {
+                DeviceName.Command.Restart ->
+                    if (toAll) android.util.Log.i("SchaltliRoot", "restart to all ignored")
+                    else (context as? Activity)?.let { activity -> activity.runOnUiThread { restartApp(activity) { mqttRepository.disconnect() } } }
+                DeviceName.Command.DisplayOn -> sleep?.wakeNow()
+                DeviceName.Command.DisplayOff -> sleep?.sleepNow()
+                is DeviceName.Command.Dim -> if (command.level == 0) sleep?.sleepNow() else sleep?.dim(command.level)
+                else -> {}
+            }
+        }
+        app.screenSleep?.onStateChanged = { lit, level ->
+            currentDeviceName?.let { mqttRepository.publishDisplayState(it, DeviceName.displayState(lit, level, true)) }
+        }
+        onDispose {
+            mqttRepository.onNameSet = null
+            mqttRepository.onCommand = null
+            app.screenSleep?.onStateChanged = null
+        }
     }
 
     // The test interface (test/AppTestInterface.kt): open only while it is
@@ -617,7 +682,9 @@ fun SchaltliRoot(app: SchaltliApp) {
             "main" -> MainPage(
                 p = palette,
                 hasProject = activeProject != null,
-                deviceName = DeviceIdentity.deviceName(context),
+                deviceName = deviceName ?: DeviceName.defaultFor(DeviceIdentity.deviceId(context)),
+                nameTaken = { deviceName?.let { mqttRepository.peers?.taken(it) } == true },
+                onName = { settingsPage = "name" },
                 version = BuildConfig.VERSION_NAME,
                 mqtt = mqttLine,
                 testInterfaceOn = testPassword != null,
@@ -675,6 +742,21 @@ fun SchaltliRoot(app: SchaltliApp) {
                 onBack = { settingsPage = "main" },
             )
             "test-pattern" -> TestPatternPage(onBack = { settingsPage = "main" })
+            "name" -> NamePage(
+                p = palette,
+                initial = deviceName ?: "",
+                onSave = { requested ->
+                    val problem = checkDeviceName(requested)
+                    if (problem == DeviceName.Problem.None) {
+                        saveDeviceName(requested)
+                        settingsPage = "main"
+                        null
+                    } else {
+                        problem.reason
+                    }
+                },
+                onBack = { settingsPage = "main" },
+            )
             "pin" -> PinPage(
                 p = palette,
                 pad = pinPad,

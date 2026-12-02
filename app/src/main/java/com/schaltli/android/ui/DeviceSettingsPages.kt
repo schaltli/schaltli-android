@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.schaltli.android.mqtt.BrokerConfig
+import com.schaltli.android.settings.DeviceName
 import com.schaltli.android.settings.DeviceStatus
 import com.schaltli.android.settings.DeviceStatus.Line
 import com.schaltli.android.settings.DeviceStatus.Network
@@ -307,6 +308,8 @@ fun MainPage(
     p: SettingsPalette,
     hasProject: Boolean,
     deviceName: String,
+    nameTaken: () -> Boolean,
+    onName: () -> Unit,
     version: String,
     mqtt: Line,
     testInterfaceOn: Boolean,
@@ -340,8 +343,22 @@ fun MainPage(
         if (!hasProject) {
             Text(DeviceStatus.NO_PROJECT_LINE, color = p.text, fontSize = 17.sp, modifier = Modifier.tracked(page, DeviceStatus.NO_PROJECT_LINE))
         }
-        Text(listOfNotNull(deviceName, ip).joinToString(" - "), color = p.muted, fontSize = 15.sp)
+        ip?.let { Text(it, color = p.muted, fontSize = 15.sp) }
         Spacer(Modifier.height(4.dp))
+        // The phone's own name (the designer's docs/2026-12-02-device-name-
+        // and-commands.md): the address of its commands. Asked again every
+        // two seconds whether another device online carries it too.
+        val taken by produceState(nameTaken(), deviceName) {
+            while (true) {
+                value = nameTaken()
+                kotlinx.coroutines.delay(2000)
+            }
+        }
+        Entry(
+            page, p, NAME_TITLE,
+            if (taken) Line("$deviceName - ${DeviceName.Problem.Taken.reason}", Tone.Alarm) else Line(deviceName, Tone.Muted),
+            onClick = onName,
+        )
         if (testInterfaceOn) {
             Entry(page, p, "Test interface on", Line("tap to switch it off", Tone.Alarm), alarm = true, onClick = onTestInterfaceOff)
         }
@@ -364,6 +381,50 @@ fun MainPage(
             PageButton(page, p, "Restart", onClick = onRestart)
             // «Close» only where there is a project to go back to.
             if (hasProject) PageButton(page, p, "Close", onClick = onClose) else Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+const val NAME_TITLE = "Device name"
+
+/**
+ * The device name's page: one field, «Save» and «Back». [onSave] answers
+ * why a name was refused, or null when it was taken; empty is the default.
+ * The rules are DeviceName.kt's, the boards' words.
+ */
+@Composable
+fun NamePage(
+    p: SettingsPalette,
+    initial: String,
+    onSave: suspend (String) -> String?,
+    onBack: () -> Unit,
+) {
+    val page = "name"
+    var name by remember(initial) { mutableStateOf(initial) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    SettingsPage(page, p) {
+        Text(NAME_TITLE, color = p.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; message = null },
+            label = { Text("Name") },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = p.text, unfocusedTextColor = p.text,
+                focusedLabelColor = p.accent, unfocusedLabelColor = p.muted,
+                focusedBorderColor = p.accent, unfocusedBorderColor = p.line, cursorColor = p.accent,
+            ),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+            modifier = Modifier.fillMaxWidth().tracked(page, "Name", name),
+        )
+        message?.let { Text(it, color = p.alarm, fontSize = 16.sp, modifier = Modifier.tracked(page, "message", it, Tone.Alarm)) }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PageButton(page, p, "Back", onClick = onBack)
+            PageButton(page, p, "Save", accent = true) {
+                scope.launch { message = onSave(name.trim()) }
+            }
         }
     }
 }
