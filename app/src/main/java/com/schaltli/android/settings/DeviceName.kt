@@ -7,7 +7,7 @@ package com.schaltli.android.settings
  *
  * The rules are the boards' src/settings/DeviceName.h and the designer's
  * lib/device-name.ts word for word, each tested against the same table of
- * cases: 1 to 63 characters of a-z, 0-9 and '-', no '-' at either end, not
+ * cases: 1 to 31 characters of a-z, 0-9 and '-', no '-' at either end, not
  * "all" (reserved for schaltli/cmnd/device/all). A name that breaks them is
  * refused with its reason, never rewritten.
  *
@@ -15,11 +15,13 @@ package com.schaltli.android.settings
  * Android's.
  */
 object DeviceName {
-    const val MAX_LENGTH = 63
+    // 31: a board's DHCP hostname can be no longer (ESP-IDF), and the name is
+    // the hostname and the address at once (the user, 2026-12-02).
+    const val MAX_LENGTH = 31
 
     enum class Problem(val reason: String) {
         None(""),
-        TooLong("At most 63 characters"),
+        TooLong("At most 31 characters"),
         BadCharacter("Only a-z, 0-9 and -"),
         Hyphen("Not at the start or end: -"),
         Reserved("\"all\" is reserved"),
@@ -38,11 +40,16 @@ object DeviceName {
         return Problem.None
     }
 
-    /** The name of a device given none: its client id in lower case. */
+    /**
+     * The name of a device given none: the app's own client id
+     * ("android-1a2b3c4d"), short already; a board's is "schaltli-" and what
+     * follows the last '-' of its client id, the MAC in hex.
+     */
     fun defaultFor(clientId: String): String {
         val lower = clientId.lowercase()
-        if (lower.isNotEmpty() && check(lower) == Problem.None) return lower
-        val usable = lower.filter { allowed(it) && it != '-' }.takeLast(12)
+        if (lower.startsWith("android-") && check(lower) == Problem.None) return lower
+        val tail = lower.substringAfterLast('-')
+        val usable = tail.filter { allowed(it) && it != '-' }.takeLast(12)
         return if (usable.isEmpty()) "schaltli" else "schaltli-$usable"
     }
 

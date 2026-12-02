@@ -19,7 +19,8 @@ class DeviceNameTest {
         "bad-oben-2" to Problem.None,
         "a" to Problem.None,
         "0" to Problem.None,
-        "waveshare-touch-lcd-4v3b-e4b0c2a8f1d0" to Problem.None,
+        "schaltli-e4b0c2a8f1d0" to Problem.None,
+        "waveshare-touch-lcd-4v3b-e4b0c2a8f1d0" to Problem.TooLong,
         "Kueche" to Problem.BadCharacter,
         "küche" to Problem.BadCharacter,
         "bad oben" to Problem.BadCharacter,
@@ -30,8 +31,8 @@ class DeviceNameTest {
         "-" to Problem.Hyphen,
         "all" to Problem.Reserved,
         "all-lights" to Problem.None,
-        "a".repeat(63) to Problem.None,
-        "a".repeat(64) to Problem.TooLong,
+        "a".repeat(31) to Problem.None,
+        "a".repeat(32) to Problem.TooLong,
     )
 
     @Test
@@ -42,7 +43,7 @@ class DeviceNameTest {
     @Test
     fun theReasonsAreTheBoards() {
         assertEquals("Only a-z, 0-9 and -", Problem.BadCharacter.reason)
-        assertEquals("At most 63 characters", Problem.TooLong.reason)
+        assertEquals("At most 31 characters", Problem.TooLong.reason)
         assertEquals("Not at the start or end: -", Problem.Hyphen.reason)
         assertEquals("\"all\" is reserved", Problem.Reserved.reason)
         assertEquals("Another device is named the same", Problem.Taken.reason)
@@ -51,7 +52,8 @@ class DeviceNameTest {
     @Test
     fun theDefaultIsTheClientIdInLowerCase() {
         assertEquals("android-1a2b3c4d", DeviceName.defaultFor("android-1a2b3c4d"))
-        assertEquals("waveshare-touch-lcd-4v3b-e4b0c2a8f1d0", DeviceName.defaultFor("waveshare-touch-lcd-4v3b-E4B0C2A8F1D0"))
+        assertEquals("schaltli-e4b0c2a8f1d0", DeviceName.defaultFor("waveshare-touch-lcd-4v3b-E4B0C2A8F1D0"))
+        assertEquals("schaltli-a45ef775d", DeviceName.defaultFor("waveshare-touch-lcd-4-A45EF775D"))
         assertEquals("schaltli-e4b0c2a8f1d0", DeviceName.defaultFor("Board_X:E4B0C2A8F1D0"))
         assertEquals("schaltli", DeviceName.defaultFor(""))
         assertEquals("kueche", DeviceName.effective("kueche", "android-1"))
