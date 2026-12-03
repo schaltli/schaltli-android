@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -348,9 +349,10 @@ fun MainPage(
         // The phone's own name (the designer's docs/2026-12-02-device-name-
         // and-commands.md): the address of its commands. Asked again every
         // two seconds whether another device online carries it too.
-        val taken by produceState(nameTaken(), deviceName) {
+        var taken by remember(deviceName) { mutableStateOf(nameTaken()) }
+        LaunchedEffect(deviceName) {
             while (true) {
-                value = nameTaken()
+                taken = nameTaken()
                 kotlinx.coroutines.delay(2000)
             }
         }
