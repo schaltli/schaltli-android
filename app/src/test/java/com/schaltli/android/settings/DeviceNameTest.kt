@@ -82,6 +82,15 @@ class DeviceNameTest {
         assertEquals("on", DeviceName.displayState(true, 30, false))
     }
 
+    // The night screen (designer docs/2026-12-06-night-screen.md, decisions 10, 11).
+    @Test
+    fun idleStateAndCommand() {
+        assertEquals(Command.Idle, DeviceName.parse("idle"))
+        assertEquals("idle", DeviceName.displayState(true, 30, true, idle = true))
+        assertEquals("idle", DeviceName.displayState(true, 100, true, idle = true))
+        assertEquals("off", DeviceName.displayState(false, 100, true, idle = true))
+    }
+
     @Test
     fun peers() {
         val peers = DeviceName.PeerNames("android-own")

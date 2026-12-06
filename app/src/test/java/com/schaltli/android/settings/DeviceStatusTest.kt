@@ -59,4 +59,23 @@ class DeviceStatusTest {
         assertEquals("a", DeviceStatus.nextStartScreen(ids, "gone"))
         assertEquals("", DeviceStatus.nextStartScreen(emptyList(), ""))
     }
+
+    // «Idle brightness»: 10, 25, 50, 100 and round; one not in the list starts at 10.
+    @Test
+    fun idleBrightnessCycles() {
+        assertEquals(25, DeviceStatus.nextIdleBrightness(10))
+        assertEquals(50, DeviceStatus.nextIdleBrightness(25))
+        assertEquals(100, DeviceStatus.nextIdleBrightness(50))
+        assertEquals(10, DeviceStatus.nextIdleBrightness(100))
+        assertEquals(10, DeviceStatus.nextIdleBrightness(33))
+    }
+
+    // «Then» and «On wake» name a screen, or their fallback for none or a missing one.
+    @Test
+    fun screenChoiceLabels() {
+        val screens = listOf("a" to "Clock", "b" to "Lights")
+        assertEquals("Clock", DeviceStatus.screenLabel(screens, "a", "Display off"))
+        assertEquals("Display off", DeviceStatus.screenLabel(screens, "", "Display off"))
+        assertEquals("Last screen", DeviceStatus.screenLabel(screens, "gone", "Last screen"))
+    }
 }

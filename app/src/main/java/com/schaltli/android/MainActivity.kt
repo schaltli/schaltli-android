@@ -35,6 +35,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,7 @@ import androidx.compose.ui.geometry.Rect
 import com.schaltli.android.ui.theme.SchaltliTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 /**
  * Kiosk mode: this is meant to run as an always-on wall display, not a
@@ -132,6 +134,7 @@ class MainActivity : ComponentActivity() {
                     LocalBundleInstallation provides installation,
                     // A dark panel asks no camera for pictures (CameraView).
                     LocalPanelAsleep provides screenSleep.asleep.value,
+                    LocalPanelIdle provides screenSleep.idle.value,
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         SchaltliRoot(app)
@@ -162,6 +165,9 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             BrokerConfigStore(this@MainActivity).displayOffSeconds.collect { screenSleep.setTimeout(it) }
+        }
+        lifecycleScope.launch {
+            BrokerConfigStore(this@MainActivity).idleBrightness.collect { screenSleep.idleLevel = it }
         }
     }
 
@@ -301,7 +307,11 @@ fun SchaltliRoot(app: SchaltliApp) {
     // "test-pattern", or null for none. With no project the main page shows
     // whatever this says.
     var settingsPage by remember { mutableStateOf<String?>(null) }
+    // «On wake» (kept as the start screen was), «Then» and «Idle brightness»
+    // (the designer's docs/2026-12-06-night-screen.md).
     val startScreenId by brokerConfigStore.startScreenId.collectAsStateWithLifecycle(initialValue = "")
+    val nightScreenId by brokerConfigStore.nightScreenId.collectAsStateWithLifecycle(initialValue = "")
+    val idleBrightness by brokerConfigStore.idleBrightness.collectAsStateWithLifecycle(initialValue = DeviceStatus.DEFAULT_IDLE_BRIGHTNESS)
     // The popup open over the current screen (the designer's
     // docs/device-contract.md §2.5), by id; the app's own state, never on MQTT.
     var openPopupId by remember { mutableStateOf<String?>(null) }
@@ -335,7 +345,12 @@ fun SchaltliRoot(app: SchaltliApp) {
     LaunchedEffect(project, LocalBundleInstallation.current) {
         // The first screen of the main row (§2.10; before it, the first
         // screen that is not hidden, which is what an older export's row is).
-        currentScreenId = project?.let { ScreenGraphProject.startScreenId(it) }
+        // «On wake» if this project has it (decision 3), read from the store
+        // rather than the state above, which may not have arrived yet.
+        val wake = brokerConfigStore.startScreenId.first()
+        currentScreenId = project?.let { p ->
+            if (wake.isNotEmpty() && p.screens.any { it.id == wake }) wake else ScreenGraphProject.startScreenId(p)
+        }
         openPopupId = null
         navigatorScroll = -1
     }
@@ -426,7 +441,7 @@ fun SchaltliRoot(app: SchaltliApp) {
         )
         // The display's state under the (new) name, retained.
         app.screenSleep?.let { sleep ->
-            mqttRepository.publishDisplayState(name, DeviceName.displayState(!sleep.asleep.value, sleep.level, true))
+            mqttRepository.publishDisplayState(name, DeviceName.displayState(!sleep.asleep.value, sleep.level, true, sleep.idle.value))
         }
     }
 
@@ -452,11 +467,12 @@ fun SchaltliRoot(app: SchaltliApp) {
                 DeviceName.Command.DisplayOn -> sleep?.wakeNow()
                 DeviceName.Command.DisplayOff -> sleep?.sleepNow()
                 is DeviceName.Command.Dim -> if (command.level == 0) sleep?.sleepNow() else sleep?.dim(command.level)
+                DeviceName.Command.Idle -> sleep?.idleNow()
                 else -> {}
             }
         }
-        app.screenSleep?.onStateChanged = { lit, level ->
-            currentDeviceName?.let { mqttRepository.publishDisplayState(it, DeviceName.displayState(lit, level, true)) }
+        app.screenSleep?.onStateChanged = { lit, level, idle ->
+            currentDeviceName?.let { mqttRepository.publishDisplayState(it, DeviceName.displayState(lit, level, true, idle)) }
         }
         onDispose {
             mqttRepository.onNameSet = null
@@ -502,6 +518,14 @@ fun SchaltliRoot(app: SchaltliApp) {
                         // where they lie - what a board's hil-ui says.
                         "settings" to SettingsUi.report(),
                         "startScreenId" to startScreenId,
+                        // The night screen (hil/android/night-screen.js).
+                        "nightScreenId" to nightScreenId,
+                        "idleBrightness" to idleBrightness,
+                        "idleState" to when {
+                            app.screenSleep?.idle?.value == true -> "night"
+                            app.screenSleep?.asleep?.value == true -> "dark"
+                            else -> "awake"
+                        },
                     )
                 },
                 forget = {
@@ -512,6 +536,15 @@ fun SchaltliRoot(app: SchaltliApp) {
                     }
                 },
                 saveDisplayOff = { seconds -> scope.launch { brokerConfigStore.saveDisplayOffSeconds(seconds) } },
+                saveDisplay = { key, value ->
+                    scope.launch {
+                        when (key) {
+                            "idleScreenId" -> brokerConfigStore.saveStartScreenId(value)
+                            "nightScreenId" -> brokerConfigStore.saveNightScreenId(value)
+                            "idleBrightness" -> value.toIntOrNull()?.let { brokerConfigStore.saveIdleBrightness(it) }
+                        }
+                    }
+                },
                 saveBroker = { host, port, username, pw ->
                     scope.launch { brokerConfigStore.save(BrokerConfig(host = host, port = port, username = username, password = pw)) }
                 },
@@ -596,18 +629,42 @@ fun SchaltliRoot(app: SchaltliApp) {
     }
     val connection by mqttRepository.connectionState.collectAsStateWithLifecycle()
 
-    // The panel going dark: the settings close without saving what is not
-    // saved yet (the spec's edge cases), and the project goes to its start
-    // screen where one is chosen (the Display page, as on the boards).
+    // «Then» a screen this project has: the night screen is possible.
+    // Read here, in the composition, so a new choice composes again and
+    // reaches the lambda; read inside SideEffect it would not.
+    val nightPossible = nightScreenId.isNotEmpty() && project?.screens?.any { it.id == nightScreenId } == true
+    SideEffect { app.screenSleep?.hasNightScreen = { nightPossible } }
+
+    // Going idle - dark or the night screen - and waking (the designer's
+    // docs/2026-12-06-night-screen.md): the settings close without saving
+    // what is not saved yet (the spec's edge cases); the night screen shows
+    // «Then»; a wake goes to «On wake», or from the night screen back to the
+    // screen shown before («Last screen»). Dark leaves the screen as it is.
     val asleep = LocalPanelAsleep.current
-    LaunchedEffect(asleep) {
-        if (!asleep) return@LaunchedEffect
-        settingsPage = null
-        val start = startScreenId
-        if (start.isNotEmpty() && project?.screens?.any { it.id == start } == true) {
-            currentScreenId = start
-            openPopupId = null
+    val idle = LocalPanelIdle.current
+    var beforeIdle by remember { mutableStateOf<String?>(null) }
+    var wasAwake by remember { mutableStateOf(true) }
+    LaunchedEffect(asleep, idle) {
+        val awake = !asleep && !idle
+        val has = { id: String? -> id != null && id.isNotEmpty() && project?.screens?.any { it.id == id } == true }
+        if (!awake) {
+            settingsPage = null
+            if (wasAwake) beforeIdle = currentScreenId
+            if (idle && has(nightScreenId)) {
+                currentScreenId = nightScreenId
+                openPopupId = null
+            }
+        } else if (!wasAwake) {
+            // «Last screen»: back to the screen before only from the night
+            // screen; dark leaves the screen as it is, a switch meanwhile included.
+            val onNight = nightScreenId.isNotEmpty() && currentScreenId == nightScreenId
+            val target = if (has(startScreenId)) startScreenId else if (onNight) beforeIdle else currentScreenId
+            if (has(target) && target != currentScreenId) {
+                currentScreenId = target
+                openPopupId = null
+            }
         }
+        wasAwake = awake
     }
 
     // A command tapped while the broker is away is dropped, not saved for
@@ -736,9 +793,13 @@ fun SchaltliRoot(app: SchaltliApp) {
                 displayOffSeconds = displayOffSeconds,
                 screens = project?.screens?.map { it.id to it.name },
                 startScreenId = startScreenId,
+                nightScreenId = nightScreenId,
+                idleBrightness = idleBrightness,
                 isHomeApp = HomeApp.isDefault(context),
                 onDisplayOff = { seconds -> scope.launch { brokerConfigStore.saveDisplayOffSeconds(seconds) } },
                 onStartScreen = { id -> scope.launch { brokerConfigStore.saveStartScreenId(id) } },
+                onNightScreen = { id -> scope.launch { brokerConfigStore.saveNightScreenId(id) } },
+                onIdleBrightness = { percent -> scope.launch { brokerConfigStore.saveIdleBrightness(percent) } },
                 onChooseHomeApp = { HomeApp.openChooser(context as Activity) },
                 onBack = { settingsPage = "main" },
             )

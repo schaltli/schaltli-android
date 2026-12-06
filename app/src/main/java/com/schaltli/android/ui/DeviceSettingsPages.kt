@@ -554,8 +554,9 @@ fun PinPage(
 }
 
 /**
- * The Display page: «Display off after» and «Start screen», each saved at the
- * tap as on the boards; the keyboard is Android's own, so no layout here.
+ * The Display page: «Idle after», «Then», «Idle brightness» and «On wake»
+ * (the designer's docs/2026-12-06-night-screen.md), each saved at the tap
+ * as on the boards; the keyboard is Android's own, so no layout here.
  * The home app is the phone's way to start Schaltli by itself.
  */
 @Composable
@@ -565,24 +566,38 @@ fun DisplayPage(
     // Null with no project: no screens to start on.
     screens: List<Pair<String, String>>?,
     startScreenId: String,
+    nightScreenId: String,
+    idleBrightness: Int,
     isHomeApp: Boolean,
     onDisplayOff: (Int) -> Unit,
     onStartScreen: (String) -> Unit,
+    onNightScreen: (String) -> Unit,
+    onIdleBrightness: (Int) -> Unit,
     onChooseHomeApp: () -> Unit,
     onBack: () -> Unit,
 ) {
     val page = "display"
     SettingsPage(page, p) {
         Text("Display", color = p.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Entry(page, p, "Display off after", Line(DeviceStatus.displayOffLabel(displayOffSeconds), Tone.Normal), onClick = {
+        Entry(page, p, "Idle after", Line(DeviceStatus.displayOffLabel(displayOffSeconds), Tone.Normal), onClick = {
             onDisplayOff(DeviceStatus.nextDisplayOff(displayOffSeconds))
         })
-        if (screens != null) {
-            val name = screens.firstOrNull { it.first == startScreenId }?.second ?: "None"
-            Entry(page, p, "Start screen", Line(name, Tone.Normal), onClick = {
-                onStartScreen(DeviceStatus.nextStartScreen(screens.map { it.first }, startScreenId))
+        val list = screens ?: emptyList()
+        // «Never» idles never: nothing to show then.
+        if (displayOffSeconds > 0) {
+            Entry(page, p, "Then", Line(DeviceStatus.screenLabel(list, nightScreenId, "Display off"), Tone.Normal), onClick = {
+                onNightScreen(DeviceStatus.nextStartScreen(list.map { it.first }, nightScreenId))
             })
+            // A screen the project has, not «Display off» or a missing one.
+            if (list.any { it.first == nightScreenId }) {
+                Entry(page, p, "Idle brightness", Line("$idleBrightness %", Tone.Normal), onClick = {
+                    onIdleBrightness(DeviceStatus.nextIdleBrightness(idleBrightness))
+                })
+            }
         }
+        Entry(page, p, "On wake", Line(DeviceStatus.screenLabel(list, startScreenId, "Last screen"), Tone.Normal), onClick = {
+            onStartScreen(DeviceStatus.nextStartScreen(list.map { it.first }, startScreenId))
+        })
         Entry(
             page, p, "Home app", Line(if (isHomeApp) "Schaltli" else "another app", Tone.Normal),
             sub = "As the home app, Schaltli starts by itself after every restart.",

@@ -28,6 +28,8 @@ class BrokerConfigStore(private val context: Context) {
         val TEST_PASSWORD = stringPreferencesKey("test_interface_password")
         val START_SCREEN = stringPreferencesKey("start_screen_id")
         val DEVICE_NAME = stringPreferencesKey("device_name")
+        val NIGHT_SCREEN = stringPreferencesKey("night_screen_id")
+        val IDLE_BRIGHTNESS = intPreferencesKey("idle_brightness")
     }
 
     /**
@@ -74,14 +76,33 @@ class BrokerConfigStore(private val context: Context) {
     }
 
     /**
-     * The screen the panel goes to when it goes dark («Start screen» on the
-     * Display page, as on the boards); empty for none. A setting of the
-     * phone: a screen id that the next project does not have is none.
+     * «On wake» (designer docs/2026-12-06-night-screen.md): the screen the
+     * panel wakes to and starts on; empty for «Last screen». Kept under its
+     * old key, the start screen's, so whoever set one wakes there as
+     * before. A setting of the phone: a screen id that the next project
+     * does not have is «Last screen».
      */
     val startScreenId: Flow<String> = context.settingsDataStore.data.map { prefs -> prefs[Keys.START_SCREEN] ?: "" }
 
     suspend fun saveStartScreenId(id: String) {
         context.settingsDataStore.edit { prefs -> prefs[Keys.START_SCREEN] = id }
+    }
+
+    /** «Then»: the night screen shown lit after «Idle after»; empty for «Display off». */
+    val nightScreenId: Flow<String> = context.settingsDataStore.data.map { prefs -> prefs[Keys.NIGHT_SCREEN] ?: "" }
+
+    suspend fun saveNightScreenId(id: String) {
+        context.settingsDataStore.edit { prefs -> if (id.isEmpty()) prefs.remove(Keys.NIGHT_SCREEN) else prefs[Keys.NIGHT_SCREEN] = id }
+    }
+
+    /** «Idle brightness»: the night screen's, in percent; 25 until chosen. */
+    val idleBrightness: Flow<Int> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.IDLE_BRIGHTNESS]?.takeIf { it in com.schaltli.android.settings.DeviceStatus.idleBrightnessChoices }
+            ?: com.schaltli.android.settings.DeviceStatus.DEFAULT_IDLE_BRIGHTNESS
+    }
+
+    suspend fun saveIdleBrightness(percent: Int) {
+        context.settingsDataStore.edit { prefs -> prefs[Keys.IDLE_BRIGHTNESS] = percent }
     }
 
     /**

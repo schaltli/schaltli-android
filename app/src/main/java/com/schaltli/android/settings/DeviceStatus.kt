@@ -61,7 +61,7 @@ object DeviceStatus {
         }
     }
 
-    /** «Display off after», in the order a tap goes through them; 0 is never. */
+    /** «Idle after», in the order a tap goes through them; 0 is never. */
     val displayOffChoices = listOf(15, 30, 60, 300, 900, 3600, 0)
 
     fun displayOffLabel(seconds: Int): String = when {
@@ -77,7 +77,24 @@ object DeviceStatus {
         return if (i < 0 || i + 1 == displayOffChoices.size) displayOffChoices.first() else displayOffChoices[i + 1]
     }
 
-    /** «Start screen»: none, then each screen in turn, then none again. */
+    /** «Idle brightness» (designer docs/2026-12-06-night-screen.md, decision 4). */
+    val idleBrightnessChoices = listOf(10, 25, 50, 100)
+    const val DEFAULT_IDLE_BRIGHTNESS = 25
+
+    fun nextIdleBrightness(percent: Int): Int {
+        val i = idleBrightnessChoices.indexOf(percent)
+        return if (i < 0 || i + 1 == idleBrightnessChoices.size) idleBrightnessChoices.first() else idleBrightnessChoices[i + 1]
+    }
+
+    /**
+     * «Then» and «On wake»: the screen's name, or [none] («Display off»,
+     * «Last screen») for none and for a screen the project no longer has
+     * (decision 13).
+     */
+    fun screenLabel(screens: List<Pair<String, String>>, id: String, none: String): String =
+        screens.firstOrNull { it.first == id }?.second ?: none
+
+    /** «Then» and «On wake»: none, then each screen in turn, then none again. */
     fun nextStartScreen(screenIds: List<String>, current: String): String {
         val i = screenIds.indexOf(current)
         return when {

@@ -5,7 +5,11 @@ import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
+
+/** The night screen shown (ScreenSleep.idle): the UI shows «Then» while true. */
+val LocalPanelIdle = compositionLocalOf { false }
 
 /**
  * The panel going dark after a while without a touch, the way every Schaltli
@@ -24,15 +28,29 @@ import androidx.compose.runtime.mutableStateOf
  *
  * Values arriving over MQTT do not count as activity: a panel showing live
  * readings would otherwise never go dark.
+ *
+ * Or a night screen instead of dark (designer docs/2026-12-06-night-screen.md):
+ * with «Then» a screen of the project, the panel stays lit at «Idle
+ * brightness» and [idle] is true; the UI shows that screen. It stays until
+ * touched, and that touch only wakes, as from dark.
  */
 class ScreenSleep(private val activity: Activity) {
     /** Read by the UI, which draws black over everything while it is true. */
     val asleep = mutableStateOf(false)
 
+    /** The night screen shown, lit at [idleLevel]: the UI switches to it while true. */
+    val idle = mutableStateOf(false)
+
+    /** Whether «Then» is a screen this project has; asked each time it idles. */
+    var hasNightScreen: () -> Boolean = { false }
+
+    /** «Idle brightness», 10 to 100. */
+    var idleLevel = 25
+
     private val handler = Handler(Looper.getMainLooper())
     private var seconds = DEFAULT_SECONDS
     private var swallowing = false
-    private val fallAsleep = Runnable { sleep() }
+    private val fallAsleep = Runnable { goIdle() }
 
     /**
      * The level a `dim` command set (the designer's
@@ -42,20 +60,28 @@ class ScreenSleep(private val activity: Activity) {
     var level = 100
         private set
 
-    /** Told whenever the panel goes dark or lights, and when the level changes. */
-    var onStateChanged: ((lit: Boolean, level: Int) -> Unit)? = null
+    /** Told whenever the panel goes dark, lights, idles, and when the level changes. */
+    var onStateChanged: ((lit: Boolean, level: Int, idle: Boolean) -> Unit)? = null
 
-    /** `display-off`: what the timeout does. A touch wakes it as always. */
+    /** `display-off`: dark, from the night screen too. A touch wakes it as always. */
     fun sleepNow() = handler.post { sleep() }
+
+    /** `idle`: what the timeout does - the night screen, or dark. */
+    fun idleNow() = handler.post { goIdle() }
 
     /** `display-on`: as a touch wakes it, the timeout running again. */
     fun wakeNow() = handler.post { wake() }
 
     /** `dim n`, 1 to 100: lights at it now if lit, else on the next wake. */
     fun dim(percent: Int) = handler.post {
+        // On the night screen only until it wakes; the level stays as it was.
+        if (idle.value) {
+            setBrightness(percent.coerceIn(1, 100) / 100f)
+            return@post
+        }
         level = percent.coerceIn(1, 100)
         if (!asleep.value) setBrightness(litBrightness())
-        onStateChanged?.invoke(!asleep.value, level)
+        notifyState()
     }
 
     /** 0 keeps the screen on for good. */
@@ -69,7 +95,7 @@ class ScreenSleep(private val activity: Activity) {
      * waking the panel, in which case nothing else may see it.
      */
     fun onTouch(event: MotionEvent): Boolean {
-        if (asleep.value || swallowing) {
+        if (asleep.value || idle.value || swallowing) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     swallowing = true
@@ -92,20 +118,39 @@ class ScreenSleep(private val activity: Activity) {
         if (seconds > 0) handler.postDelayed(fallAsleep, seconds * 1000L)
     }
 
+    // The timeout and `idle`: «Then». From dark only to a night screen.
+    private fun goIdle() {
+        if (idle.value) return
+        if (!hasNightScreen()) {
+            if (!asleep.value) sleep()
+            return
+        }
+        handler.removeCallbacks(fallAsleep)
+        asleep.value = false
+        idle.value = true
+        setBrightness(idleLevel.coerceIn(1, 100) / 100f)
+        notifyState()
+    }
+
     private fun sleep() {
-        val was = asleep.value
+        if (asleep.value) return
+        handler.removeCallbacks(fallAsleep)
         asleep.value = true
+        idle.value = false
         setBrightness(DARKEST)
-        if (!was) onStateChanged?.invoke(false, level)
+        notifyState()
     }
 
     private fun wake() {
-        val was = asleep.value
+        val was = asleep.value || idle.value
         asleep.value = false
+        idle.value = false
         setBrightness(litBrightness())
         restart()
-        if (was) onStateChanged?.invoke(true, level)
+        if (was) notifyState()
     }
+
+    private fun notifyState() = onStateChanged?.invoke(!asleep.value, level, idle.value)
 
     // Full is the system's own brightness, as before; a dim level is the
     // window's share of the backlight.

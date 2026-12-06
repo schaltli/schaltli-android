@@ -38,7 +38,8 @@ import kotlin.concurrent.thread
  *   GET  /api/debug          id, version, size, density, awake, broker
  *   GET  /api/clock          the clock; set=clock=pin:<payload>|none|unpin|ask (ClockSync)
  *   POST /api/restart        the app starts afresh, process and all
- *   POST /api/device-settings displayOffSeconds
+ *   POST /api/device-settings displayOffSeconds, idleScreenId («On wake»),
+ *                            nightScreenId («Then»), idleBrightness - any of them
  *   POST /api/mqtt           host, port, username, password
  *   POST /api/type           text, clear=1: keys into the focused field
  *   POST /api/forget         no project and no broker, as freshly installed
@@ -53,6 +54,8 @@ class AppTestInterface(
     // GET /api/clock?set=...: the clock's state and the HIL's pins (ClockSync.debug).
     private val clock: (String?) -> Map<String, Any?>? = { null },
     private val saveDisplayOff: (Int) -> Unit,
+    // The Display page's other rows, by their /api/device-settings names.
+    private val saveDisplay: (key: String, value: String) -> Unit = { _, _ -> },
     private val saveBroker: (host: String, port: Int, username: String, password: String) -> Unit,
     // Before a restart: the MQTT connection closed, so the new process is
     // not met by the old one still connected under the same id - which
@@ -210,9 +213,12 @@ class AppTestInterface(
                     main.postDelayed({ restart() }, 200)
                 }
                 "POST /api/device-settings" -> {
+                    val keys = listOf("idleScreenId", "nightScreenId", "idleBrightness")
                     val seconds = request.params["displayOffSeconds"]?.toIntOrNull()
-                        ?: return json(client, 400, mapOf("success" to false, "message" to "displayOffSeconds, please"))
-                    saveDisplayOff(seconds)
+                    if (seconds == null && keys.none { request.params.containsKey(it) })
+                        return json(client, 400, mapOf("success" to false, "message" to "displayOffSeconds, please"))
+                    seconds?.let(saveDisplayOff)
+                    for (k in keys) request.params[k]?.let { saveDisplay(k, it) }
                     json(client, 200, mapOf("success" to true))
                 }
                 "POST /api/mqtt" -> {

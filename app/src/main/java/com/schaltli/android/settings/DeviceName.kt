@@ -64,6 +64,8 @@ object DeviceName {
         object DisplayOn : Command()
         object DisplayOff : Command()
         data class Dim(val level: Int) : Command()
+        /** «Then» at once: the night screen, or dark (designer docs/2026-12-06-night-screen.md). */
+        object Idle : Command()
     }
 
     /** Plain text, lower case, surrounding whitespace trimmed, as the boards read it. */
@@ -74,6 +76,7 @@ object DeviceName {
             p == "restart" -> Command.Restart
             p == "display-on" -> Command.DisplayOn
             p == "display-off" -> Command.DisplayOff
+            p == "idle" -> Command.Idle
             p.startsWith("dim ") -> {
                 val n = p.substring(4).trim()
                 if (n.isEmpty() || n.length > 3 || !n.all { it in '0'..'9' }) return Command.Unknown
@@ -85,8 +88,9 @@ object DeviceName {
     }
 
     /** What schaltli/state/device/<name>/display says. */
-    fun displayState(lit: Boolean, level: Int, canDim: Boolean): String = when {
+    fun displayState(lit: Boolean, level: Int, canDim: Boolean, idle: Boolean = false): String = when {
         !lit -> "off"
+        idle -> "idle"  // the night screen, whatever its brightness
         !canDim || level >= 100 -> "on"
         else -> "dim $level"
     }
