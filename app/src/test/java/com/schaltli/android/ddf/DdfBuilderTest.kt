@@ -140,6 +140,7 @@ class DdfBuilderTest {
         assertTrue("button-group missing", list.contains("button-group"))
         assertTrue("toggle-button missing", list.contains("toggle-button"))
         assertTrue("camera missing", list.contains("camera"))
+        assertTrue("clock missing", list.contains("clock"))
         assertTrue("slider missing", list.contains("slider"))
         assertTrue("dial missing", list.contains("dial"))
         // The energy diagram since 1.7 (the designer's device contract §2.8).
@@ -158,7 +159,7 @@ class DdfBuilderTest {
         // Local topics (§2.9) are a feature, not a generation: the designer
         // sends a project with them only to a device that lists it.
         val features = manifest.getJSONArray("supportedFeatures")
-        assertEquals(12, features.length())
+        assertEquals(13, features.length())
         assertEquals("local-topics", features.getString(0))
         // And it draws box, line and fixed icon itself (2026-10-13): the
         // Android bundle carries no baked background since.
@@ -182,11 +183,14 @@ class DdfBuilderTest {
         // And styled gauges and bars (§2.15): a baked face, the needle drawn
         // and swung here (the designer's docs/2026-11-23-instrument-styles.md).
         assertEquals("instrument-styles", features.getString(8))
+        // And the Clock (§2.17): the time from schaltli/clock (the designer's
+        // docs/2026-12-06-clock.md).
+        assertEquals("clock", features.getString(9))
         // And its own name, the commands to it, and dimming (the designer's
         // docs/2026-12-02-device-name-and-commands.md).
-        assertEquals("device-name", features.getString(9))
-        assertEquals("device-commands", features.getString(10))
-        assertEquals("dimming", features.getString(11))
+        assertEquals("device-name", features.getString(10))
+        assertEquals("device-commands", features.getString(11))
+        assertEquals("dimming", features.getString(12))
     }
 
     @Test

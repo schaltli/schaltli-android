@@ -58,6 +58,7 @@ class MqttRepository(
 
     /** The app's clock, from schaltli/clock (ClockSync). */
     val clockSync = ClockSync().also { sync ->
+        ClockSync.current = sync
         sync.ask = {
             val active = client
             if (active != null && active.state.isConnected) {

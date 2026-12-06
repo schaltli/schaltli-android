@@ -57,6 +57,8 @@ data class Project(
      */
     val decimalSeparator: String = ".",
     val thousandsSeparator: String = "'",
+    /** The names a Clock writes dates with (the designer's contract §2.17); only with a clock. */
+    val dateNames: DateNamesJson? = null,
     val fonts: List<FontEntry> = emptyList(),
     val topics: List<Topic> = emptyList(),
     val screens: List<Screen> = emptyList(),
@@ -336,7 +338,60 @@ data class ScreenObject(
     // A styled gauge or bar (the designer's contract §2.15, lib/instrument-
     // export.ts): its baked face, the needle, the sweep or travel, the spring.
     val instrument: InstrumentGeom? = null,
+    // A Clock (the designer's contract §2.17, lib/clock-export.ts): its baked
+    // face, the hands each with its clock source, the texts with a pattern.
+    val clock: ClockGeom? = null,
 )
+
+@Serializable
+data class ClockHandGeom(
+    /** "hour", "minute" or "second". */
+    val source: String = "hour",
+    val needle: com.schaltli.android.render.NeedleRaster.Description = com.schaltli.android.render.NeedleRaster.Description(),
+)
+
+@Serializable
+data class ClockTextGeom(
+    val pattern: String = "",
+    val none: String = "",
+    val glyphs: String = "",
+    val chars: String = "",
+    val cells: List<List<Int>> = emptyList(),
+    val pad: Int = 0,
+    val height: Int = 0,
+    val x: Int = 0,
+    val y: Int = 0,
+    val align: String = "right",
+    val color: Int = 0,
+) {
+    fun readout() = com.schaltli.android.render.Readout.Description(glyphs, chars, cells, pad, height, x, y, align, color, 0)
+}
+
+@Serializable
+data class ClockGeom(
+    val style: String = "",
+    val face: String = "",
+    /** Whether the seconds count: a redraw every second, the hands moving with them. */
+    val seconds: Boolean = false,
+    val hands: List<ClockHandGeom> = emptyList(),
+    val texts: List<ClockTextGeom> = emptyList(),
+)
+
+/** `dateNames` (§2.17): days Sunday first, and the three date patterns. */
+@Serializable
+data class DateNamesJson(
+    val dayShort: List<String> = emptyList(),
+    val dayShortUpper: List<String> = emptyList(),
+    val dayLong: List<String> = emptyList(),
+    val monthShort: List<String> = emptyList(),
+    val monthShortUpper: List<String> = emptyList(),
+    val monthLong: List<String> = emptyList(),
+    val short: String = "",
+    val medium: String = "",
+    val long: String = "",
+) {
+    fun names() = ClockTime.Names(dayShort, dayShortUpper, dayLong, monthShort, monthShortUpper, monthLong, short, medium, long)
+}
 
 @Serializable
 data class InstrumentSweep(val from: Double = 0.0, val to: Double = 0.0)

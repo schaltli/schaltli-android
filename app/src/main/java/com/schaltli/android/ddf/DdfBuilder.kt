@@ -55,6 +55,8 @@ object DdfBuilder {
         "energy-diagram",
         // A camera's picture (the designer's docs/2026-11-09-camera.md).
         "camera",
+        // The time from schaltli/clock (the designer's contract §2.17).
+        "clock",
     )
 
     /**
@@ -149,7 +151,7 @@ object DdfBuilder {
         |  ],
         |  "supportedObjectTypes": [$types],
         |  "systemGeneration": "$SYSTEM_GENERATION",
-        |  "supportedFeatures": ["local-topics", "static-objects", "screen-graph", "scaled-values", "button-values", "duration-display", "clip", "guard", "instrument-styles", "device-name", "device-commands", "dimming"]
+        |  "supportedFeatures": ["local-topics", "static-objects", "screen-graph", "scaled-values", "button-values", "duration-display", "clip", "guard", "instrument-styles", "clock", "device-name", "device-commands", "dimming"]
         |}
         |
         """.trimMargin()

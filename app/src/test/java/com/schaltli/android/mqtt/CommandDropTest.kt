@@ -62,13 +62,14 @@ class CommandDropTest {
                     repository.connectionState.value == ConnectionState.CONNECTED
                 }
                 // Anything the client had kept would go out right after the
-                // CONNACK; give it the time.
+                // CONNACK; give it the time. The one thing that does is the
+                // clock's ask, made on every connect (ClockSync).
                 Thread.sleep(1500)
-                assertEquals(emptyList<String>(), broker.published.toList())
+                assertEquals(listOf("schaltli/clock/get"), broker.published.toList())
 
                 // And a command made while connected still goes out.
                 assertTrue(repository.publish("van/light", "on"))
-                eventually("a connected command arrives") { broker.published.toList() == listOf("van/light") }
+                eventually("a connected command arrives") { broker.published.toList() == listOf("schaltli/clock/get", "van/light") }
             }
         } finally {
             repository.disconnect()

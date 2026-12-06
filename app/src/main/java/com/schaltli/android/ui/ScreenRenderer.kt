@@ -36,6 +36,7 @@ import com.schaltli.android.data.resolvePlaceholders
 import com.schaltli.android.data.resolveTopicValue
 import com.schaltli.android.ddf.DeviceIdentity
 import com.schaltli.android.ui.objects.EnergyDiagramView
+import com.schaltli.android.ui.objects.ClockView
 import com.schaltli.android.ui.objects.ArcLevelView
 import com.schaltli.android.ui.objects.IconPathView
 import com.schaltli.android.ui.objects.TextFieldView
@@ -378,6 +379,8 @@ fun DynamicObjectView(
         "line" -> LineView(obj)
         // A camera's picture (the designer's docs/2026-11-09-camera.md).
         "camera" -> CameraView(obj)
+        // A Clock (the designer's contract §2.17): the app's time from schaltli/clock.
+        "clock" -> ClockView(obj, project, assetFileOf, screenBackgroundColor)
         else -> Unit // a panel outside a switcher draws nothing of its own.
     }
 }

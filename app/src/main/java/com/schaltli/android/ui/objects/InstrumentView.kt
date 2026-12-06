@@ -58,7 +58,7 @@ fun rememberInstrumentFace(obj: ScreenObject, assetFileOf: (String) -> java.io.F
 }
 
 /** The readout's strip from its PNG: white, the strip's alpha as its alpha channel - read unpremultiplied, so every alpha byte survives. */
-private fun readStrip(file: java.io.File): Readout.Strip? {
+internal fun readStrip(file: java.io.File): Readout.Strip? {
     val opts = BitmapFactory.Options().apply { inPremultiplied = false }
     val bitmap = BitmapFactory.decodeFile(file.path, opts) ?: return null
     val pixels = IntArray(bitmap.width * bitmap.height)

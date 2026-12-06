@@ -18,6 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * clock=none pins «no time», clock=ask asks again.
  */
 class ClockSync(private val mono: () -> Long = { SystemClock.elapsedRealtime() }) {
+    companion object {
+        /** The app's one clock, for the Clocks on screen (ClockView): set by the repository that follows the broker. */
+        @Volatile var current: ClockSync? = null
+    }
+
     val clock = ClockTime.Clock()
 
     /** Counts every time the time was set from outside, so a Clock on screen redraws. */
