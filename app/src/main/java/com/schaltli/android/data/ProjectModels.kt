@@ -363,8 +363,16 @@ data class ClockTextGeom(
     val y: Int = 0,
     val align: String = "right",
     val color: Int = 0,
+    /** A flip card, drawn with its hinge line; `transition` "flip" makes a change flip (§2.17). */
+    val card: ClockCardGeom? = null,
+    val transition: String? = null,
 ) {
     fun readout() = com.schaltli.android.render.Readout.Description(glyphs, chars, cells, pad, height, x, y, align, color, 0)
+}
+
+@Serializable
+data class ClockCardGeom(val x: Int = 0, val y: Int = 0, val w: Int = 0, val h: Int = 0, val top: Int = 0, val bottom: Int = 0, val line: Int = 0) {
+    fun card() = com.schaltli.android.render.FlipRaster.Card(x, y, w, h, top, bottom, line)
 }
 
 @Serializable
@@ -375,7 +383,12 @@ data class ClockGeom(
     val seconds: Boolean = false,
     val hands: List<ClockHandGeom> = emptyList(),
     val texts: List<ClockTextGeom> = emptyList(),
+    /** Style Text: its lines in the object's own font, colour and alignment, as a Live Text. */
+    val lines: List<ClockLineGeom> = emptyList(),
 )
+
+@Serializable
+data class ClockLineGeom(val pattern: String = "", val none: String = "")
 
 /** `dateNames` (§2.17): days Sunday first, and the three date patterns. */
 @Serializable
