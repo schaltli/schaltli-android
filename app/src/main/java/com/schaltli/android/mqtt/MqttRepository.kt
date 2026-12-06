@@ -55,6 +55,19 @@ class MqttRepository(
     // answers with a CompletableFuture, which Android has only from 7.0 on,
     // and desugaring does not bring it to Android 6 (schaltli-android#2).
     private var client: Mqtt3RxClient? = null
+
+    /** The app's clock, from schaltli/clock (ClockSync). */
+    val clockSync = ClockSync().also { sync ->
+        sync.ask = {
+            val active = client
+            if (active != null && active.state.isConnected) {
+                active.send("$TOPIC_PREFIX/clock/get", "")
+                true
+            } else {
+                false
+            }
+        }
+    }
     private var subscribedTopics: Set<String> = emptySet()
 
     /**
@@ -555,6 +568,9 @@ class MqttRepository(
             .addConnectedListener {
                 if (generation != myGeneration) return@addConnectedListener
                 resubscribeAll()
+                // The clock asks on every connection: a source that answers
+                // sets it at once, others within the minute.
+                clockSync.askNow()
                 // Every reconnection, not just the first: a broker restart
                 // loses retained messages, and a phone that announced once
                 // an hour ago would then be invisible.
@@ -708,10 +724,24 @@ class MqttRepository(
         commandDelivery?.dispose()
         commandTopic = null
         subscribeToNaming(activeClient)
+        subscribeToClock(activeClient)
 
         for (topic in subscribedTopics) {
             subscribeToValue(activeClient, topic)
         }
+    }
+
+    // schaltli/clock: not retained, every minute and on request (ClockSync).
+    private fun subscribeToClock(activeClient: Mqtt3RxClient) {
+        val topic = "$TOPIC_PREFIX/clock"
+        if (!listening.add(topic)) return
+        activeClient.subscribePublishesWith()
+            .topicFilter(topic)
+            .qos(MqttQos.AT_MOST_ONCE)
+            .applySubscribe()
+            .subscribe({ publish ->
+                clockSync.onMessage(String(publish.payloadAsBytes, StandardCharsets.UTF_8))
+            }, { Log.w("MqttRepository", "$topic subscription ended", it) })
     }
 
     private fun subscribeToValue(activeClient: Mqtt3RxClient, topic: String) {

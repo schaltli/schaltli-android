@@ -476,6 +476,7 @@ fun SchaltliRoot(app: SchaltliApp) {
             AppTestInterface(
                 activity = context as Activity,
                 password = it,
+                clock = { set -> mqttRepository.clockSync.debug(set) },
                 debug = {
                     val view = (context as Activity).window.decorView
                     mapOf(

@@ -36,6 +36,7 @@ import kotlin.concurrent.thread
  *   POST /api/tap            x, y in window pixels
  *   POST /api/swipe          x1, y1, x2, y2, ms
  *   GET  /api/debug          id, version, size, density, awake, broker
+ *   GET  /api/clock          the clock; set=clock=pin:<payload>|none|unpin|ask (ClockSync)
  *   POST /api/restart        the app starts afresh, process and all
  *   POST /api/device-settings displayOffSeconds
  *   POST /api/mqtt           host, port, username, password
@@ -49,6 +50,8 @@ class AppTestInterface(
     private val activity: Activity,
     private val password: String,
     private val debug: () -> Map<String, Any?>,
+    // GET /api/clock?set=...: the clock's state and the HIL's pins (ClockSync.debug).
+    private val clock: (String?) -> Map<String, Any?>? = { null },
     private val saveDisplayOff: (Int) -> Unit,
     private val saveBroker: (host: String, port: Int, username: String, password: String) -> Unit,
     // Before a restart: the MQTT connection closed, so the new process is
@@ -198,6 +201,10 @@ class AppTestInterface(
                 "GET /api/debug" -> json(client, 200, debug() + mapOf(
                     "interactive" to (activity.getSystemService(PowerManager::class.java)?.isInteractive ?: true),
                 ))
+                "GET /api/clock" -> {
+                    val answer = clock(request.params["set"]) ?: return json(client, 400, mapOf("success" to false, "message" to "not a clock setting"))
+                    json(client, 200, answer)
+                }
                 "POST /api/restart" -> {
                     json(client, 200, mapOf("success" to true, "message" to "Restarting"))
                     main.postDelayed({ restart() }, 200)
