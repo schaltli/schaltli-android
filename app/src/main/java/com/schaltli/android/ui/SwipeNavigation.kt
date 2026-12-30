@@ -200,6 +200,9 @@ fun FollowingScreens(
                         // horizontal move to somewhere. From then on it owns
                         // the gesture, and release is decided on distance.
                         var followedId: String? = null
+                        // Whether the finger's lift was seen, and the picture
+                        // handed to the glide.
+                        var released = false
                         // A control took the touch: a settable level consumes
                         // it from touch-down (LevelDrag.kt). The gesture is
                         // then its own, on a screen as on a popup - neither
@@ -209,91 +212,106 @@ fun FollowingScreens(
                         // could page the screen as well.
                         var taken = down.isConsumed
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            last = change.position
-                            if (change.isConsumed && followedId == null) taken = true
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                last = change.position
+                                if (change.isConsumed && followedId == null) taken = true
 
-                            if (!settling && !taken) {
-                                val dx = (last.x - start.x) / density
-                                val dy = (last.y - start.y) / density
-                                if (followedId == null && (isHorizontalSwipe(dx, dy) || isVerticalSwipe(dx, dy))) {
-                                    val vertical = isVerticalSwipe(dx, dy)
-                                    val d = if (vertical) dy else dx
-                                    val id = if (vertical) (if (d > 0) "swipe-down" else "swipe-up") else (if (d > 0) "swipe-right" else "swipe-left")
-                                    val target = followTargetFor(id)
-                                    if (target != null) {
-                                        followedId = id
-                                        incoming = target
-                                        incomingVertical = vertical
-                                        incomingSide = if (d > 0) -1 else 1
+                                if (!settling && !taken) {
+                                    val dx = (last.x - start.x) / density
+                                    val dy = (last.y - start.y) / density
+                                    if (followedId == null && (isHorizontalSwipe(dx, dy) || isVerticalSwipe(dx, dy))) {
+                                        val vertical = isVerticalSwipe(dx, dy)
+                                        val d = if (vertical) dy else dx
+                                        val id = if (vertical) (if (d > 0) "swipe-down" else "swipe-up") else (if (d > 0) "swipe-right" else "swipe-left")
+                                        val target = followTargetFor(id)
+                                        if (target != null) {
+                                            followedId = id
+                                            incoming = target
+                                            incomingVertical = vertical
+                                            incomingSide = if (d > 0) -1 else 1
+                                        }
+                                    }
+                                    if (followedId != null) {
+                                        // Clamped to one screen, and to the side
+                                        // the gesture set off towards: dragging
+                                        // back past where it began would
+                                        // otherwise uncover nothing at all on the
+                                        // other side.
+                                        val extent = if (incomingVertical) heightPx else widthPx
+                                        val travel = if (incomingVertical) last.y - start.y else last.x - start.x
+                                        offsetPx = if (incomingSide > 0) {
+                                            travel.coerceIn(-extent, 0f)
+                                        } else {
+                                            travel.coerceIn(0f, extent)
+                                        }
+                                        onFollow(incoming, (offsetPx / density).roundToInt(), (extent / density).roundToInt())
                                     }
                                 }
-                                if (followedId != null) {
-                                    // Clamped to one screen, and to the side
-                                    // the gesture set off towards: dragging
-                                    // back past where it began would
-                                    // otherwise uncover nothing at all on the
-                                    // other side.
-                                    val extent = if (incomingVertical) heightPx else widthPx
-                                    val travel = if (incomingVertical) last.y - start.y else last.x - start.x
-                                    offsetPx = if (incomingSide > 0) {
-                                        travel.coerceIn(-extent, 0f)
+
+                                if (!change.pressed) break
+                            }
+
+                            if (taken) return@awaitEachGesture
+
+                            val elapsed = System.currentTimeMillis() - startMs
+                            val dx = (last.x - start.x) / density
+                            val dy = (last.y - start.y) / density
+
+                            val followed = followedId
+                            if (followed != null) {
+                                // No time limit on a followed gesture, unlike a
+                                // named one: a slow, deliberate drag most of the
+                                // way across is the clearest "go" there is, and
+                                // the firmware judges these on distance alone too.
+                                val travelled = abs(offsetPx) / density
+                                val speed = if (elapsed > 0) travelled * 1000f / elapsed else 0f
+                                val flick = speed >= FLICK_UNITS_PER_SECOND && travelled >= FLICK_MIN_UNITS
+                                val extent = if (incomingVertical) heightPx else widthPx
+                                val commit = travelled >= (extent / density) / COMMIT_FRACTION || flick
+
+                                released = true
+                                settling = true
+                                onFollowEnd(commit)
+                                scope.launch {
+                                    val end = if (commit) -incomingSide * extent else 0f
+                                    glide(from = offsetPx, to = end, density = density) { offsetPx = it }
+                                    if (commit) {
+                                        onSwipe(followed)
+                                        // Everything stays where the glide left
+                                        // it - the incoming screen centred, the
+                                        // outgoing one off the edge - until the
+                                        // new screen actually arrives. See
+                                        // awaitingArrival.
+                                        awaitingArrival = true
                                     } else {
-                                        travel.coerceIn(0f, extent)
+                                        // Nothing was asked for, so there is
+                                        // nothing to wait for.
+                                        offsetPx = 0f
+                                        incoming = null
+                                        settling = false
                                     }
-                                    onFollow(incoming, (offsetPx / density).roundToInt(), (extent / density).roundToInt())
                                 }
+                                return@awaitEachGesture
                             }
 
-                            if (!change.pressed) break
-                        }
-
-                        if (taken) return@awaitEachGesture
-
-                        val elapsed = System.currentTimeMillis() - startMs
-                        val dx = (last.x - start.x) / density
-                        val dy = (last.y - start.y) / density
-
-                        val followed = followedId
-                        if (followed != null) {
-                            // No time limit on a followed gesture, unlike a
-                            // named one: a slow, deliberate drag most of the
-                            // way across is the clearest "go" there is, and
-                            // the firmware judges these on distance alone too.
-                            val travelled = abs(offsetPx) / density
-                            val speed = if (elapsed > 0) travelled * 1000f / elapsed else 0f
-                            val flick = speed >= FLICK_UNITS_PER_SECOND && travelled >= FLICK_MIN_UNITS
-                            val extent = if (incomingVertical) heightPx else widthPx
-                            val commit = travelled >= (extent / density) / COMMIT_FRACTION || flick
-
-                            settling = true
-                            onFollowEnd(commit)
-                            scope.launch {
-                                val end = if (commit) -incomingSide * extent else 0f
-                                glide(from = offsetPx, to = end, density = density) { offsetPx = it }
-                                if (commit) {
-                                    onSwipe(followed)
-                                    // Everything stays where the glide left
-                                    // it - the incoming screen centred, the
-                                    // outgoing one off the edge - until the
-                                    // new screen actually arrives. See
-                                    // awaitingArrival.
-                                    awaitingArrival = true
-                                } else {
-                                    // Nothing was asked for, so there is
-                                    // nothing to wait for.
-                                    offsetPx = 0f
-                                    incoming = null
-                                    settling = false
-                                }
+                            if (elapsed > SWIPE_MAX_MS) return@awaitEachGesture
+                            nameSwipe(dx, dy)?.let(onSwipe)
+                        } finally {
+                            // Cancelled under the finger: the screen handed in
+                            // is another one now - light turned dark, a deploy
+                            // - and this detector starts afresh, without the
+                            // lift ever arriving here. What was pulled in goes
+                            // back; until 2026-12-30 it stayed half over the
+                            // screen, and over the next project's.
+                            if (followedId != null && !released) {
+                                offsetPx = 0f
+                                incoming = null
+                                onFollowEnd(false)
                             }
-                            return@awaitEachGesture
                         }
-
-                        if (elapsed > SWIPE_MAX_MS) return@awaitEachGesture
-                        nameSwipe(dx, dy)?.let(onSwipe)
                     }
                 },
             contentAlignment = Alignment.Center,

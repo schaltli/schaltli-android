@@ -106,7 +106,16 @@ class AppTestInterface(
         while (!server.isClosed) {
             try {
                 val client = server.accept()
-                thread(isDaemon = true, name = "test-interface-request") { client.use { respond(it) } }
+                thread(isDaemon = true, name = "test-interface-request") {
+                    // A caller that hangs up before its answer is there is no
+                    // reason to end the app (it was until 2026-12-30: an
+                    // exception nobody catches on a thread takes it down).
+                    try {
+                        client.use { respond(it) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "a request was not answered: $e")
+                    }
+                }
             } catch (e: Exception) {
                 if (server.isClosed) return
                 Log.w(TAG, "accept failed", e)
