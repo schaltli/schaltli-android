@@ -31,8 +31,18 @@ class DdfBuilderTest {
         return out
     }
 
-    private fun build(width: Int = 412, height: Int = 915) =
-        DdfBuilder.build("android-a1b2c3d4", "Pixel 7", width, height, ByteArray(64) { it.toByte() })
+    private fun build(width: Int = 412, height: Int = 915, hasBattery: Boolean = true) =
+        DdfBuilder.build("android-a1b2c3d4", "Pixel 7", width, height, ByteArray(64) { it.toByte() }, hasBattery)
+
+    @Test
+    fun `lists its battery's topics, and none where the system reports no battery`() {
+        val topics = JSONObject(String(entries(build().bytes)["device.json"]!!)).getJSONArray("deviceTopics")
+        assertEquals(
+            listOf("device/battery numeric", "device/charging boolean"),
+            (0 until topics.length()).map { topics.getJSONObject(it).run { "${getString("topic")} ${getString("type")}" } },
+        )
+        assertFalse(JSONObject(String(entries(build(hasBattery = false).bytes)["device.json"]!!)).has("deviceTopics"))
+    }
 
     @Test
     fun `declares the screen this phone actually has`() {
@@ -110,7 +120,7 @@ class DdfBuilderTest {
         val manifest = JSONObject(
             String(
                 entries(
-                    DdfBuilder.build("android-a1b2c3d4", "HUAWEI P20 Pro", 360, 679, ByteArray(4)).bytes,
+                    DdfBuilder.build("android-a1b2c3d4", "HUAWEI P20 Pro", 360, 679, ByteArray(4), hasBattery = true).bytes,
                 )["device.json"]!!,
             ),
         )

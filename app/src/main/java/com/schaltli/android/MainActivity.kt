@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.schaltli.android.data.BrokerConfigStore
+import com.schaltli.android.data.DeviceBattery
 import com.schaltli.android.data.LocalTopics
 import com.schaltli.android.data.THEME_TOPIC
 import com.schaltli.android.data.collectTopicNames
@@ -245,6 +246,24 @@ fun SchaltliRoot(app: SchaltliApp) {
         brokerConfigStore.saveDeviceName(if (next == DeviceName.defaultFor(DeviceIdentity.deviceId(context))) "" else next)
     }
     val topicValues by mqttRepository.topicValues.collectAsStateWithLifecycle()
+    // The phone's own battery (the designer's docs/2026-12-29-device-battery.md),
+    // null until the system has said, or what a test made up in its place.
+    var measuredBattery by remember { mutableStateOf<DeviceBattery?>(null) }
+    var madeUpBattery by remember { mutableStateOf<DeviceBattery?>(null) }
+    DisposableEffect(context) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, intent: android.content.Intent) {
+                measuredBattery = batteryOf(intent)
+            }
+        }
+        // Sticky: the state now comes back at once, each change after it.
+        val now = context.registerReceiver(receiver, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        measuredBattery = now?.let { batteryOf(it) } ?: DeviceBattery.NONE
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    LaunchedEffect(measuredBattery, madeUpBattery) {
+        mqttRepository.setDeviceValues((madeUpBattery ?: measuredBattery ?: DeviceBattery.NONE).values)
+    }
     // What a finger asked of a value: a settable level draws it as its marker
     // until the installation answers (the designer's
     // docs/2026-09-17-settable-level.md, decision 6c).
@@ -401,7 +420,10 @@ fun SchaltliRoot(app: SchaltliApp) {
     }
     var ddfHash by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, displayRotation) {
+    // Whether there is a battery, not how full it is: that is no new description.
+    val hasBattery = measuredBattery?.let { it.percent != null }
+    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, displayRotation, hasBattery) {
+        if (hasBattery == null) return@LaunchedEffect
         val roboto = context.assets.open("Roboto.ttf").use { it.readBytes() }
         // Announced in the device's native orientation, always. A project's
         // rotation is applied on top of this by whoever reads it, so
@@ -418,6 +440,7 @@ fun SchaltliRoot(app: SchaltliApp) {
             widthDp = native.widthDp,
             heightDp = native.heightDp,
             robotoTtf = roboto,
+            hasBattery = hasBattery,
         )
         mqttRepository.description = { ddf.bytes }
         ddfHash = ddf.hash
@@ -493,6 +516,7 @@ fun SchaltliRoot(app: SchaltliApp) {
                 activity = context as Activity,
                 password = it,
                 clock = { set -> mqttRepository.clockSync.debug(set) },
+                setBattery = { madeUpBattery = it },
                 debug = {
                     val view = (context as Activity).window.decorView
                     mapOf(
@@ -518,6 +542,13 @@ fun SchaltliRoot(app: SchaltliApp) {
                         // where they lie - what a board's hil-ui says.
                         "settings" to SettingsUi.report(),
                         "startScreenId" to startScreenId,
+                        // hil/android/battery.js in the designer.
+                        "battery" to mapOf(
+                            "percent" to measuredBattery?.percent,
+                            "charging" to measuredBattery?.charging,
+                            "madeUp" to (madeUpBattery != null),
+                            "topics" to mqttRepository.deviceTopicValues(),
+                        ),
                         // The night screen (hil/android/night-screen.js).
                         "nightScreenId" to nightScreenId,
                         "idleBrightness" to idleBrightness,
@@ -990,3 +1021,10 @@ private fun popupOriginOn(screen: Screen, popupId: String): Rect? {
     }
     return walk(screen.objects, 0.0, 0.0)
 }
+
+private fun batteryOf(intent: android.content.Intent) = DeviceBattery.of(
+    present = intent.getBooleanExtra(android.os.BatteryManager.EXTRA_PRESENT, false),
+    level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1),
+    scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1),
+    status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1),
+)

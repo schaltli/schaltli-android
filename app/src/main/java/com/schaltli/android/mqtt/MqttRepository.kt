@@ -132,10 +132,27 @@ class MqttRepository(
     fun setLocalTopics(topics: LocalTopics) {
         val before = localTopics.names
         localTopics = topics
-        _localValues.value = topics.initialValues
-        _topicValues.update { (it - before - topics.names) + topics.initialValues }
+        val values = topics.initialValues + deviceValues.filterKeys { it in topics.deviceNames }
+        _localValues.value = values
+        _topicValues.update { (it - before - topics.names) + values }
         _askedValues.update { it - before - topics.names }
     }
+
+    // What this device supplies itself (§2.18), whether or not the project
+    // reads it: a project loaded later has it at once.
+    @Volatile private var deviceValues: Map<String, String> = emptyMap()
+
+    /** The device's own values, all of them: one missing has no value (any more). */
+    fun setDeviceValues(values: Map<String, String>) {
+        deviceValues = values
+        val names = localTopics.deviceNames
+        val read = values.filterKeys { it in names }
+        _localValues.update { (it - names) + read }
+        _topicValues.update { (it - names) + read }
+    }
+
+    /** The project's device topics as it reads them now, for the test interface. */
+    fun deviceTopicValues(): Map<String, String?> = localTopics.deviceNames.associateWith { _topicValues.value[it] }
 
     /**
      * What a finger asked of a value, keyed by the topic the request is about
@@ -695,6 +712,8 @@ class MqttRepository(
     fun isLocalTopic(topic: String): Boolean = localTopics.isLocal(topic)
 
     fun publish(topic: String, message: String): Boolean {
+        // The device's own value is only read: nothing to do, and nothing dropped.
+        if (localTopics.isDevice(topic)) return true
         // A local topic is written here and goes nowhere, connected or not.
         if (localTopics.isLocal(topic)) {
             val name = splitTopicPath(topic).topic

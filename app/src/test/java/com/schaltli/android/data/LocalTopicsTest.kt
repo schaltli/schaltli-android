@@ -5,6 +5,7 @@ import com.schaltli.android.mqtt.MqttRepository
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -48,7 +49,8 @@ class LocalTopicsTest {
         val repository = MqttRepository()
         val dropped = CopyOnWriteArrayList<String>()
         val scope = CoroutineScope(Dispatchers.Default)
-        scope.launch { repository.droppedCommands.collect { dropped += it } }
+        // Listening before the next line runs: a drop nobody listens to yet is not kept.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { repository.droppedCommands.collect { dropped += it } }
         try {
             repository.setLocalTopics(LocalTopics(topics))
             assertEquals("flow", repository.topicValues.value["local/view"])

@@ -93,11 +93,11 @@ object DdfBuilder {
     private const val BOTTOM_MARGIN = 60
     private const val CORNER_RADIUS = 28
 
-    fun build(deviceId: String, deviceName: String, widthDp: Int, heightDp: Int, robotoTtf: ByteArray): Ddf {
+    fun build(deviceId: String, deviceName: String, widthDp: Int, heightDp: Int, robotoTtf: ByteArray, hasBattery: Boolean): Ddf {
         val width = widthDp.coerceAtLeast(1)
         val height = heightDp.coerceAtLeast(1)
         val entries = listOf(
-            "device.json" to deviceJson(deviceId, deviceName, width, height).toByteArray(Charsets.UTF_8),
+            "device.json" to deviceJson(deviceId, deviceName, width, height, hasBattery).toByteArray(Charsets.UTF_8),
             "adornment.svg" to adornmentSvg(width, height).toByteArray(Charsets.UTF_8),
             "fonts/Roboto.ttf" to robotoTtf,
         )
@@ -105,7 +105,15 @@ object DdfBuilder {
         return Ddf(bytes, sha256Short(bytes))
     }
 
-    private fun deviceJson(deviceId: String, deviceName: String, width: Int, height: Int): String {
+    /**
+     * What the app supplies itself (the designer's contract §2.18): nothing
+     * on a device whose system reports no battery, a car radio say.
+     */
+    private const val DEVICE_TOPICS =
+        """[{ "topic": "device/battery", "type": "numeric", "unit": "%", "examples": ["80"] }, { "topic": "device/charging", "type": "boolean", "examples": ["true"] }]"""
+
+    private fun deviceJson(deviceId: String, deviceName: String, width: Int, height: Int, hasBattery: Boolean): String {
+        val deviceTopics = if (hasBattery) "\n  \"deviceTopics\": $DEVICE_TOPICS," else ""
         val fonts = FONTS.joinToString(",\n") { f ->
             """
             |    {
@@ -150,7 +158,7 @@ object DdfBuilder {
         |    { "name": "Standard", "styles": { "caption": "$FAMILY", "label": "$FAMILY", "title": "$FAMILY", "display": "$FAMILY" } }
         |  ],
         |  "supportedObjectTypes": [$types],
-        |  "systemGeneration": "$SYSTEM_GENERATION",
+        |  "systemGeneration": "$SYSTEM_GENERATION",$deviceTopics
         |  "supportedFeatures": ["local-topics", "static-objects", "screen-graph", "scaled-values", "button-values", "duration-display", "clip", "guard", "instrument-styles", "clock", "device-name", "device-commands", "dimming"]
         |}
         |

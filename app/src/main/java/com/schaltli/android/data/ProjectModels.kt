@@ -135,6 +135,8 @@ data class Topic(
     // the broker; [initial] is its value after every load. See LocalTopics.
     val local: Boolean = false,
     val initial: String? = null,
+    // One this device supplies itself (§2.18): local too, and only read.
+    val device: Boolean = false,
 )
 
 @Serializable

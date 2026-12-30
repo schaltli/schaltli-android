@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.PixelCopy
+import com.schaltli.android.data.DeviceBattery
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.ServerSocket
@@ -37,6 +38,8 @@ import kotlin.concurrent.thread
  *   POST /api/swipe          x1, y1, x2, y2, ms
  *   GET  /api/debug          id, version, size, density, awake, broker
  *   GET  /api/clock          the clock; set=clock=pin:<payload>|none|unpin|ask (ClockSync)
+ *   POST /api/battery        percent, charging in place of the phone's own;
+ *                            percent empty: no battery; measured=1: back
  *   POST /api/restart        the app starts afresh, process and all
  *   POST /api/device-settings displayOffSeconds, idleScreenId («On wake»),
  *                            nightScreenId («Then»), idleBrightness - any of them
@@ -53,6 +56,8 @@ class AppTestInterface(
     private val debug: () -> Map<String, Any?>,
     // GET /api/clock?set=...: the clock's state and the HIL's pins (ClockSync.debug).
     private val clock: (String?) -> Map<String, Any?>? = { null },
+    // Made-up battery values (contract §2.18), null for the phone's own again.
+    private val setBattery: (DeviceBattery?) -> Unit = {},
     private val saveDisplayOff: (Int) -> Unit,
     // The Display page's other rows, by their /api/device-settings names.
     private val saveDisplay: (key: String, value: String) -> Unit = { _, _ -> },
@@ -207,6 +212,15 @@ class AppTestInterface(
                 "GET /api/clock" -> {
                     val answer = clock(request.params["set"]) ?: return json(client, 400, mapOf("success" to false, "message" to "not a clock setting"))
                     json(client, 200, answer)
+                }
+                "POST /api/battery" -> {
+                    val percent = request.params["percent"]
+                    when {
+                        request.params["measured"] == "1" -> setBattery(null)
+                        percent == null -> return json(client, 400, mapOf("success" to false, "message" to "percent or measured=1, please"))
+                        else -> setBattery(DeviceBattery(percent.toIntOrNull(), request.params["charging"] in listOf("1", "true")))
+                    }
+                    json(client, 200, mapOf("success" to true))
                 }
                 "POST /api/restart" -> {
                     json(client, 200, mapOf("success" to true, "message" to "Restarting"))
